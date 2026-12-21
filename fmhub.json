@@ -1,0 +1,10 @@
+{
+  "displayname": "MINIMALISM",
+  "what": "Terry Riley's In C for 16 players and a pulse, each on its own MIDI channel. Write fragments, arrange your own pieces; 30 instruments incl. 4 drum kits, 8 ensembles. The white keys are the players: tap to move one on, hold for HOLD.",
+  "kinds": [
+    "other"
+  ],
+  "image": "docs/card.png",
+  "color": "#FFC440",
+  "sounds": "none"
+}

@@ -1,5 +1,33 @@
 # Changelog
 
+Every MINIMALISM release. Identity: FM-1_1619143 (SMK-37 Pro_1619143, Elite_1619143, MKE-P37_1619143) for every release. Dinghy's history, which MINIMALISM is built on,
+follows below its own heading.
+
+## 0.1 – unreleased
+
+**MINIMALISM, first version** (called IN C while it was being made). Terry Riley's In C for 16 players and a pulse, on Dinghy 0.6.1.
+
+- 16 players walk through the 53 fragments. Each one rests 0..max bars before #1 and plays #53 min..max bars,
+  then stops, as it does with every fragment between. The repeats (per bar,
+  scaled to the fragment's length) and the spread are set on HOME; a held player does not count for the spread.
+- 30 instruments: 26 two-operator FM sounds and 4 drum kits (a note's name picks the drum), plus the high C pulse.
+- Pieces, fragments and ensembles. In C is a protected piece with its 53 protected fragments; 64 user fragments
+  (32 notes, 8 bars), 8 user pieces (up to 64 fragments, 1-16 voices), 8 ensembles (instrument, octave, level,
+  mute, solo for each voice; the presets of before, kept). Every piece plays by In C's rules.
+- SEL: the arranger. SEQ: the fragment editor (step entry with the keys, a piano roll). SAVE: a page to save an
+  ensemble, a piece or a fragment into any slot (a copy, when it is another one), and to load one.
+- SELECT picks a voice, ALGORITHM its instrument, OCT- / OCT+ its octave.
+- MIDI out: player n on channel n (kits: General MIDI drum notes), CC 7 from the mixer, CC 123 on stop. A MIDI
+  clock leads; START from the top.
+- White keys: tap = next fragment, hold 2 s = HOLD. In the mixer they mute; SEL + key mutes anywhere, SEQ + key solos.
+- GLO: the mixer, GLO again = the next of its 4 pages. EDIT: pulse, auto, sync, the ISR time.
+- Notes sound 90 % of their length, so long and repeated notes stay apart (also on MIDI out).
+- HOME held 5 s: HELP, a page for each page (SELECT: the next).
+- In the editor PLAY plays only that fragment, looped, while the ensemble waits in place.
+- SMK-37: the same build, pads as players (built and host-tested, not tried on a unit).
+
+# Dinghy's changelog
+
 Every Dinghy release. The packages and their build attestations are on the
 [releases page](https://github.com/zvenson/dinghy/releases); the Firmware Hub installs them
 ([thefirmwarehub.com](https://thefirmwarehub.com)). Identity: FM-1_99Y (SMK-37 Pro_99Y) for release 0.Y.

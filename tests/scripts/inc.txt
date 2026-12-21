@@ -1,0 +1,135 @@
+# MINIMALISM on the host (tests/run_host.sh tests/scripts/inc.txt). FM-1 ids: btn PLAY 12, REC 13, GLO 7, EDIT 6, HOME 8,
+# SAVE 9, SEL 3, SEQ 11, OCT- 0, OCT+ 1; enc SELECT 0, ALGORITHM 1, KNOB1..4 2..5, PRESETS 6. Keys: player p's white
+# key is bit WHITE[p] (player 1 = bit 0, 2 = bit 2, 3 = bit 4, 4 = bit 6)
+500 btn 12
+15000 shot
+# player 1 tapped (moves on), player 2 held 2.2 s (HOLD), player 4 held 1 s (only a tap: moves on)
+15100 keys 0x1
+15200 keys 0
+16000 keys 0x4
+18200 keys 0
+18400 keys 0x40
+19400 keys 0
+# HOME: repeats 4..10, spread 2, tempo 132
+19600 enc 2 -4
+19700 enc 3 -10
+19800 enc 4 -1
+19900 enc 5 12
+# voice 3 -> KIT 808 (E-PIANO 2, 6 back: 26), voice 6 (FLUTE) an octave down
+20000 enc 0 2
+20100 enc 1 -6
+20200 enc 0 3
+20300 btn 0
+25000 shot
+# player 3 muted (SEL + its key), player 1 soloed and back (SEQ + its key, twice)
+30100 btndown 3
+30200 keys 0x10
+30300 keys 0
+30400 btnup 3
+30500 btndown 11
+30600 keys 0x1
+30700 keys 0
+32000 shot
+32100 keys 0x1
+32200 keys 0
+32300 btnup 11
+# the mixer: page 1, player 1's level down, player 2 muted by its key; GLO again: page 2
+33000 btn 7
+33200 enc 2 -20
+33300 keys 0x4
+33400 keys 0
+33500 shot
+33700 btn 7
+34000 shot
+# SAVE: the save page (ENSEMBLE, from the mixer), SAVE again: written (while playing: to flash at the stop); the
+# settings, home
+34100 btn 9
+34120 shot
+34140 btn 9
+34150 shot
+34200 btn 6
+34500 shot
+34700 btn 8
+# ensemble 8: DRUMS
+34800 enc 6 7
+40000 shot
+# stop
+45100 btn 12
+46000 shot
+# the fragment editor (a SEQ tap): fragment +21, instrument -3, the keys an octave down; PLAY: that fragment alone;
+# SELECT +1 while it plays (the next fragment at once); PLAY again: stop; SEQ: back
+46200 btn 11
+46400 enc 0 21
+46500 enc 1 -3
+46600 btn 0
+46700 btn 12
+49000 shot
+49100 enc 0 1
+50500 shot
+50600 btn 12
+51000 btn 11
+51500 shot
+# a piece of one's own: ARRANGE (a SEL tap), KNOB 1: PIECE 1 (empty); SEQ on its + : a new fragment (U1), the keys
+# back up an octave, 4 eighths (F3 A3 C4 F4), a rest (ARP), a quarter (KNOB 2 +2) G4; PLAY, PLAY; SAVE (FRAGMENT to
+# U1), SAVE
+52000 btn 3
+52200 enc 2 1
+52400 shot
+52600 btn 11
+52700 btn 1
+52800 keys 0x1
+52900 keys 0
+53000 keys 0x10
+53100 keys 0
+53200 keys 0x80
+53300 keys 0
+53400 keys 0x1000
+53500 keys 0
+53600 btn 10
+53700 enc 3 2
+53800 keys 0x4000
+53900 keys 0
+54000 enc 2 -2
+54500 shot
+54600 btn 12
+56500 shot
+56600 btn 12
+57000 btn 9
+57200 shot
+57400 btn 9
+57600 shot
+# back to ARRANGE (SEQ): U1 added at + (ALGORITHM -1: around to the last of the pool), then #7 after it (SELECT +1,
+# ALGORITHM +7), U1 copied (OCT+), 4 voices (KNOB 2 -12); SAVE (PIECE 1), SAVE; HOME, REC: from the top
+58000 btn 11
+58200 enc 1 -1
+58300 enc 0 1
+58400 enc 1 7
+58500 enc 0 -1
+58600 btn 1
+58700 enc 3 -12
+59000 shot
+59200 btn 9
+59400 shot
+59600 btn 9
+59800 btn 8
+60000 btn 13
+66000 shot
+72000 shot
+72100 btn 12
+# SAVE / LOAD: SELECT +4 (LOAD PIECE), ALGORITHM -1 (IN C), SAVE: In C again, from the top
+72400 btn 9
+72600 enc 0 4
+72700 enc 1 -1
+72900 shot
+73000 btn 9
+73200 shot
+# HELP: HOME held 5 s (from HOME: THE PLAYERS); SELECT +2: the next ones; GLO: back home (GLO does nothing else)
+73400 btndown 8
+78000 shot
+78800 shot
+78900 btnup 8
+79000 enc 0 2
+79200 shot
+79400 btn 7
+79600 shot
+80000 end

@@ -1,0 +1,135 @@
+# MINIMALISM on the SMK-37 host (BOARD=smk37 tests/run_host.sh tests/scripts/inc_smk37.txt): inc.txt with the SMK-37 ids:
+# btn PLAY 16, REC 17, GLO 10, EDIT 13, HOME 12, SAVE 11, SEL 8, SEQ 15, OCT- 4, OCT+ 5; enc SELECT 1, ALGORITHM 2,
+# PRESETS 3, KNOB1..4 4..7; the keys as on the FM-1 (the middle 27 keys: fm1_in.notes)
+500 btn 16
+15000 shot
+# player 1 tapped (moves on), player 2 held 2.2 s (HOLD), player 4 held 1 s (only a tap: moves on)
+15100 keys 0x1
+15200 keys 0
+16000 keys 0x4
+18200 keys 0
+18400 keys 0x40
+19400 keys 0
+# HOME: repeats 4..10, spread 2, tempo 132
+19600 enc 4 -4
+19700 enc 5 -10
+19800 enc 6 -1
+19900 enc 7 12
+# voice 3 -> KIT 808 (E-PIANO 2, 6 back: 26), voice 6 (FLUTE) an octave down
+20000 enc 1 2
+20100 enc 2 -6
+20200 enc 1 3
+20300 btn 4
+25000 shot
+# player 3 muted (SEL + its key), player 1 soloed and back (SEQ + its key, twice)
+30100 btndown 8
+30200 keys 0x10
+30300 keys 0
+30400 btnup 8
+30500 btndown 15
+30600 keys 0x1
+30700 keys 0
+32000 shot
+32100 keys 0x1
+32200 keys 0
+32300 btnup 15
+# the mixer: page 1, player 1's level down, player 2 muted by its key; GLO again: page 2
+33000 btn 10
+33200 enc 4 -20
+33300 keys 0x4
+33400 keys 0
+33500 shot
+33700 btn 10
+34000 shot
+# SAVE: the save page (ENSEMBLE, from the mixer), SAVE again: written (while playing: to flash at the stop); the
+# settings, home
+34100 btn 11
+34120 shot
+34140 btn 11
+34150 shot
+34200 btn 13
+34500 shot
+34700 btn 12
+# ensemble 8: DRUMS
+34800 enc 3 7
+40000 shot
+# stop
+45100 btn 16
+46000 shot
+# the fragment editor (a SEQ tap): fragment +21, instrument -3, the keys an octave down; PLAY: that fragment alone;
+# SELECT +1 while it plays (the next fragment at once); PLAY again: stop; SEQ: back
+46200 btn 15
+46400 enc 1 21
+46500 enc 2 -3
+46600 btn 4
+46700 btn 16
+49000 shot
+49100 enc 1 1
+50500 shot
+50600 btn 16
+51000 btn 15
+51500 shot
+# a piece of one's own: ARRANGE (a SEL tap), KNOB 1: PIECE 1 (empty); SEQ on its + : a new fragment (U1), the keys
+# back up an octave, 4 eighths (F3 A3 C4 F4), a rest (ARP), a quarter (KNOB 2 +2) G4; PLAY, PLAY; SAVE (FRAGMENT to
+# U1), SAVE
+52000 btn 8
+52200 enc 4 1
+52400 shot
+52600 btn 15
+52700 btn 5
+52800 keys 0x1
+52900 keys 0
+53000 keys 0x10
+53100 keys 0
+53200 keys 0x80
+53300 keys 0
+53400 keys 0x1000
+53500 keys 0
+53600 btn 6
+53700 enc 5 2
+53800 keys 0x4000
+53900 keys 0
+54000 enc 4 -2
+54500 shot
+54600 btn 16
+56500 shot
+56600 btn 16
+57000 btn 11
+57200 shot
+57400 btn 11
+57600 shot
+# back to ARRANGE (SEQ): U1 added at + (ALGORITHM -1: around to the last of the pool), then #7 after it (SELECT +1,
+# ALGORITHM +7), U1 copied (OCT+), 4 voices (KNOB 2 -12); SAVE (PIECE 1), SAVE; HOME, REC: from the top
+58000 btn 15
+58200 enc 2 -1
+58300 enc 1 1
+58400 enc 2 7
+58500 enc 1 -1
+58600 btn 5
+58700 enc 5 -12
+59000 shot
+59200 btn 11
+59400 shot
+59600 btn 11
+59800 btn 12
+60000 btn 17
+66000 shot
+72000 shot
+72100 btn 16
+# SAVE / LOAD: SELECT +4 (LOAD PIECE), ALGORITHM -1 (IN C), SAVE: In C again, from the top
+72400 btn 11
+72600 enc 1 4
+72700 enc 2 -1
+72900 shot
+73000 btn 11
+73200 shot
+# HELP: HOME held 5 s (from HOME: THE PLAYERS); SELECT +2: the next ones; GLO: back home (GLO does nothing else)
+73400 btndown 12
+78000 shot
+78800 shot
+78900 btnup 12
+79000 enc 1 2
+79200 shot
+79400 btn 10
+79600 shot
+80000 end
