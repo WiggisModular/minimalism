@@ -2,21 +2,22 @@
 
 # MINIMALISM
 
-**Minimal music on the M-VAVE FM-1: Terry Riley's *In C* (1964) and pieces of your own, for 16 players, 16 voices
-and 16 MIDI channels.**
+**Minimal music on the M-VAVE FM-1, by the rules of Terry Riley's *In C* (1964): 16 players, 16 voices and 16 MIDI
+channels, sounding like a cheap keyboard from the 90s.**
 
-Sixteen players work through Riley's 53 fragments, each at its own pace. A player repeats its fragment, moves on
+Sixteen players work through a piece's fragments, each at its own pace. A player repeats its fragment, moves on
 when it chooses, and stays within a set number of fragments of the slowest player. A high C pulse in eighths runs
 underneath. Each player has its own voice, chosen from 30 instruments (4 of them drum kits), and sends on its own
 MIDI channel, so a DAW can record the ensemble or play it with other sounds. The FM-1's 16 white keys are the 16
 players.
 
-Beyond In C you can write your own fragments, arrange them (and Riley's) into pieces of your own, and keep 8
-ensembles:
+The firmware has no score in it. **The web app, [`web/minimalism.html`](web/minimalism.html)**, a single page that
+works offline, sends Riley's *In C* to the FM-1, or chops any MIDI file into fragments (one voice of it: a track's
+channel) and sends those as a piece. A new FM-1 starts with MINIMALISM's own DEMO piece in PIECE 1.
 
-- **Fragments:** In C's 53 (protected) and 64 user slots, U1–U64, each up to 32 notes and 8 bars.
-- **Pieces:** a list of up to 64 fragments and a number of voices (1–16). IN C itself is a protected piece; PIECE
-  1–8 are yours. Every piece plays by Riley's rules: repeats, spread, HOLD, taps.
+- **Fragments:** 128 slots, U1–U128, each up to 32 notes and 8 bars, one note at a time. *In C* takes 53.
+- **Pieces:** PIECE 1–8, each a list of up to 64 fragments, a number of voices (1–16) and a name. Every piece plays
+  by Riley's rules: repeats, spread, HOLD, taps.
 - **Ensembles:** E1–E8, each voice's instrument, octave, level, mute and solo.
 
 Edits are heard at once and kept until you SAVE them; a `*` marks them.
@@ -33,41 +34,67 @@ Edits are heard at once and kept until you SAVE them; a `*` marks them.
 | **White key, tap** | That player moves on to its next fragment at the end of its current repeat (a yellow frame shows the press is waiting). |
 | **White key, hold 2 s** | HOLD on / off. A held player keeps repeating its fragment: double orange frame, its key glows. A tap still moves it on. The spread ignores held players, so the others can leave them behind. |
 | **PRESETS** | Ensemble 1–8. Choosing another one drops its unsaved edits (a `*` after the name marks them). |
-| **SAVE** | The SAVE / LOAD page: SELECT picks what (SAVE: ENSEMBLE, PIECE, FRAGMENT, then LOAD: the same three; it starts on saving what the page you came from is about), ALGORITHM the slot. SAVE again does it, any page button leaves. LOAD PIECE plays IN C or PIECE 1–8 from the top, LOAD ENSEMBLE is the same as PRESETS, LOAD FRAGMENT puts one into the editor; a load lets go of unsaved edits. Saving to another slot is a copy; a protected one (In C, its fragments) can only be saved to a user slot. While playing, the flash write waits for the stop. SAVE is lit while anything has edits. |
+| **SAVE** | The SAVE / LOAD page: SELECT picks what (SAVE: ENSEMBLE, PIECE, FRAGMENT, then LOAD: the same three; it starts on saving what the page you came from is about), ALGORITHM the slot. SAVE again does it, any page button leaves. LOAD PIECE plays PIECE 1–8 from the top, LOAD ENSEMBLE is the same as PRESETS, LOAD FRAGMENT puts one into the editor; a load lets go of unsaved edits. Saving to another slot is a copy. While playing, the flash write waits for the stop. SAVE is lit while anything has edits. |
 | **SELECT** | The selected voice 1–16 (white frame on the grid, line 3 of the screen). |
 | **ALGORITHM** | The selected voice's instrument (30). |
+| **The buttons** | Every button that does something on the current page glows dimly; it lights fully while it is on (its page, SAVE with edits, PLAY on the beat). On the SMK-37 the buttons stay as before. |
 | **OCT− / OCT+** | The selected voice an octave down / up (−3 … +3; the button is lit when it is not 0). |
-| **HOME** | The players' grid. KNOB 1 / 2: fewest / most repeats, per 4-beat bar (shorter fragments repeat more, longer ones less, at least once; default 8–20). KNOB 3: the spread, how many fragments the players may drift apart (default 3). KNOB 4: tempo (40–240 BPM). |
+| **HOME** | The players' grid. KNOB 1 / 2: fewest / most repeats of a fragment, counted as they are, whatever its length (default 8–20). KNOB 3: the spread, how many fragments the players may drift apart (default 3). KNOB 4: tempo (40–240 BPM). |
 | **GLO** | The MIXER, 4 pages of 4 voices; GLO again moves to the next page (after 13–16 back to 1–4). KNOB 1–4 set the levels. The white keys mute and unmute their voices; a muted voice's key is lit. HOME goes back. |
 | **SEL + white key** | Mute that player from any page. A muted player keeps playing silently, with no sound and no MIDI. Hold SEL to see the mutes on the keys. |
 | **SEQ + white key** | Solo that player (more than one can be soloed). Hold SEQ to see the solos. |
-| **SEL** (a tap) | ARRANGE the piece. KNOB 1: the piece (IN C, PIECE 1–8; it starts from the top). KNOB 2: its voices (1–16). SELECT: a place in its list (the last, **+**, adds one). ALGORITHM: the fragment at that place, from In C's and your non-empty slots. OCT−: take it out. OCT+: copy it after itself. SEQ: edit the fragment there (on **+**: a new one, in the first empty slot). KNOB 4: tempo. Places with a player on them are lit. |
-| **SEQ** (a tap) | The FRAGMENT editor, a piano roll: pitch up, time across, the cursor a blue column. It opens on the selected voice's fragment (or the arranger's) with that voice's instrument; unsaved edits stay. SELECT: the fragment (#1–#53, U1–U64). Any key writes a note at the cursor (its length and velocity from KNOB 2 / 3) and moves the cursor on. KNOB 1: the cursor (16ths). KNOB 2 / 3: length / velocity, also of the note under the cursor (white). KNOB 4: the fragment's length (eighths, up to 8 bars). FX: delete the note under the cursor. ARP: a rest. OCT− / OCT+: the keys' octave. ALGORITHM: the instrument heard here (not the ensemble's). PLAY stops the piece and loops only this fragment, edits included (audio only, no MIDI); PLAY again stops it. A key you write is heard. SEQ goes back. |
-| **EDIT** | SETTINGS: KNOB 1 pulse on/off, KNOB 2 auto (players move on by themselves; off = only your taps move them), KNOB 3 SYNC AUTO / INTERNAL. It also shows the audio interrupt's worst-case time. EDIT again or HOME goes back. |
+| **SEL** (a tap) | ARRANGE the piece. KNOB 1: the piece (PIECE 1–8; it starts from the top). KNOB 2: its voices (1–16). SELECT: a place in its list (the last, **+**, adds one). ALGORITHM: the fragment at that place, from the slots in use. OCT−: take it out. OCT+: copy it after itself. SEQ: edit the fragment there (on **+**: a new one, in the first empty slot). KNOB 4: tempo. Places with a player on them are lit. |
+| **SEQ** (a tap) | The FRAGMENT editor, a piano roll: pitch up, time across, the cursor a blue column. It opens on the selected voice's fragment (or the arranger's) with that voice's instrument; unsaved edits stay. SELECT: the fragment (U1–U128). Any key writes a note at the cursor (its length and velocity from KNOB 2 / 3) and moves the cursor on. KNOB 1: the cursor (16ths). KNOB 2 / 3: length / velocity, also of the note under the cursor (white). KNOB 4: the fragment's length (eighths, up to 8 bars). FX: delete the note under the cursor. ARP: a rest. OCT− / OCT+: the keys' octave. ALGORITHM: the instrument heard here (not the ensemble's). PLAY stops the piece and loops only this fragment, edits included (audio only, no MIDI); PLAY again stops it. A key you write is heard. SEQ goes back. |
+| **EDIT** | SETTINGS: KNOB 1 pulse on/off, KNOB 2 auto (players move on by themselves; off = only your taps move them), KNOB 3 SYNC AUTO / INTERNAL, KNOB 4 how the piece ends: AFTER THE LAST (a player on the last fragment keeps repeating it until every player has reached it and played its repeats there; then they all finish, each at the end of its repeat), EVERY VOICE OUT (each player plays the last fragment out and stops, the piece ends with the last one; the default) or LOOP FROM THE TOP (a player that has played the last fragment out starts again from the first on its own while the others play on; the spread counts the rounds; it plays until PLAY stops it). It also shows the audio interrupt's worst-case time. EDIT again or HOME goes back. |
 | **HOME, held 5 s** | HELP for the page you were on (6 pages: the players, the mixer, arranging, fragments, save / load, settings). SELECT steps through them; any button goes back to that page and does nothing else. |
 | **MASTER** | Volume. |
 
 An ensemble stores each voice's instrument, octave, level, mute and solo. The repeats, the spread, the tempo and the
-SETTINGS are not part of it; they are kept by themselves. The factory ensembles: ORIGINAL, MALLETS, WINDS, KEYS,
-STRINGS, SYNTH, GAMELAN, DRUMS (presets saved before there were ensembles carry over as these 8).
+SETTINGS are not part of it; they are kept by themselves. The factory ensembles: HOME KEYS, MALLETS, WINDS,
+ORGANS, STRINGS, SYNTH, TOY BOX, RHYTHM.
 
-**Making a piece:** SEL, KNOB 1 to an empty PIECE. SEQ on **+** opens a new fragment: play its notes in, SAVE, SAVE.
-SEQ back to the arranger, ALGORITHM puts a fragment on **+** (yours or Riley's), SELECT on, again. KNOB 2 sets the
-voices; SAVE, SAVE keeps the piece. To change one of In C's fragments, open it in the editor and SAVE it into a user
-slot: the copy is yours.
+**Making a piece on the FM-1:** SEL, KNOB 1 to an empty PIECE. SEQ on **+** opens a new fragment: play its notes in,
+SAVE, SAVE. SEQ back to the arranger, ALGORITHM puts a fragment on **+**, SELECT on, again. KNOB 2 sets the voices;
+SAVE, SAVE keeps the piece.
+
+## The web app
+
+Open [`web/minimalism.html`](web/minimalism.html) in Chrome, Edge, Firefox or Opera (Web MIDI with SysEx; Safari has
+none) and connect the FM-1 over USB. It is one file with nothing to install; the releases carry it next to the
+packages.
+
+1. **Source:** a MIDI file (open it or drop it), or **Use In C**: Riley's 53 fragments as they are.
+2. **Voice:** each track's channels, with their instrument, notes and range. A player plays one note at a time:
+   chords become their top note, bottom note or first note.
+3. **Chop:** every beat, 2 beats or 1–8 bars, or at the rests; on a grid (16ths by default), transposed if you like.
+   Click the timeline to add or take out a cut. A fragment longer than 8 bars or with more than 32 notes is cut
+   again (a dashed red line). Empty fragments can be skipped, repeats merged (the players repeat anyway), identical
+   fragments share a slot.
+4. **Fragments:** click one to hear it looped, or play them all in order.
+5. **Send:** into which PIECE, its name, its voices, into the free slots or from a slot on (the slots it would
+   replace show red). The FM-1 takes it while it plays and keeps it once it is stopped, as with a SAVE. Without Web
+   MIDI, **Download .syx** and send the file with any SysEx tool.
+
+The SysEx it speaks is in [`firmware/src/ml_link.h`](firmware/src/ml_link.h): `F0 7D 4D 4E` and a command (hello,
+put / get a fragment, put / get a piece, save).
 
 Every player behaves the same way from the first bar to the last. Before it comes in, a player rests for a random
-0 to max bars (KNOB 2), counted in silent repeats of #1 so it enters on #1's grid; a tap brings it in at once, and
-HOLD keeps it resting. While it rests it counts as being on #1 for the spread. At #53 it plays its min to max bars
-like on any other fragment, then stops, without waiting for the others. When the last player stops, the piece ends. The same goes for every piece, with its own first and last fragment.
+0 to max bars (KNOB 2), counted in silent repeats of the piece's first fragment so it enters on its grid; a tap
+brings it in at once, and HOLD keeps it resting. While it rests it counts as being on the first fragment for the
+spread. On the last one (#53 in *In C*) it plays its min to max repeats like on any other fragment, then stops, without
+waiting for the others. When the last player stops, the piece ends (or, by SETTINGS KNOB 4, they all wait on the
+last and finish together, or each one starts again from the first).
 With auto off, a player comes in, moves on and stops only when its key is tapped. With the default repeats, a
-performance runs about 27 minutes at 120 BPM. Riley's directions allow anything from about 15 minutes to over an hour.
+performance of *In C* runs about 34 to 38 minutes at 120 BPM. Riley's directions allow anything from about 15 minutes to over an hour.
 
-**Instruments:** marimba, vibes, e-piano, glockenspiel, bell, flute, clarinet, oboe, organ, brass, strings, kalimba,
-harp, bass, sub bass, celesta, xylophone, bassoon, horn, clav, harpsichord, pizzicato, synth lead, synth pad, pluck,
-steel drum, and the kits 808, ROCK, LATIN and GLITCH. A kit plays a drum for each note name: in the 808 kit C is the
-kick, D a low tom, E the snare, F the closed hat, F# the open hat, G a clap, A a mid tom, Bb a cowbell, B a rim
-(`KITS` in `tools/gen_inc.py` has all four).
+**Instruments**, in the manner of a cheap home keyboard of the 90s: naive square, pulse and saw waves next to two-
+operator FM, a low sample rate (22, 15 or 11 kHz, aliasing and all), 5 to 8 bits, vibrato that comes in late, a
+second oscillator for the organs and reeds. PIANO, E.PIANO, HARPSICHORD, VIBRAPHONE, MARIMBA, XYLOPHONE, MUSIC BOX,
+CELESTA, ORGAN, PIPE ORGAN, ACCORDION, HARMONICA, STRINGS, VIOLIN, PIZZICATO, TRUMPET, BRASS, SAX, CLARINET, FLUTE,
+PAN FLUTE, GUITAR, E.BASS, SYN BASS, SYN LEAD, VOICE, and the kits POP, ROCK, LATIN and TOY. A kit plays a drum for
+each note name: in the POP kit C is the kick, D a low tom, E the snare, F the closed hat, F# the open hat, G a clap,
+A a mid tom, Bb a cowbell, B a rim (`KITS` in `tools/gen_inc.py` has all four). `tests/sound_tour.c` plays every one
+of them into `build/host/sounds.wav`.
 
 **MIDI out (USB):** player *n* sends on channel *n* (1–16), at the pitch it sounds (its octave included); a kit
 sends the General MIDI drum note of each drum. A mixer level change sends CC 7 on that channel, and so does every
@@ -91,9 +118,10 @@ Then:
 
 ```
 tests/run_host.sh tests/scripts/inc.txt     # on this computer: build/host/minimalism.wav and the screens as PNG
+cc -O2 -Ifirmware/src -o build/host/sound_tour tests/sound_tour.c && build/host/sound_tour   # every sound -> build/host/sounds.wav
 ./build.sh                                  # -> build/minimalism.fwsc        (identity FM-1_1619143)
 ./build.sh --board smk37                    # -> build/minimalism-smk37.fwsc  (SMK-37 Pro_1619143)
-sh tests/run_tests.sh                       # everything (after building both, the FM-1 last)
+sh tests/run_tests.sh                       # everything (after building both, the FM-1 last; needs node)
 python3 tools/fm1_install.py --info         # what the FM-1 runs now
 python3 tools/fm1_install.py build/minimalism.fwsc
 ```
@@ -105,18 +133,21 @@ If anything goes wrong, hold **OCT−** while switching on to get the USB rescue
 ```
 firmware/src/minimalism.c         the app: keys, mixer, screen, LEDs, settings; the audio ISR
 firmware/src/inc_engine.h   the ensemble: fragments, repeats, the spread, HOLD, taps, the pulse  (no FM-1 calls)
-firmware/src/inc_voice.h    the 17 voices: two operators, a pitch drop, filtered noise           (no FM-1 calls)
-firmware/src/inc_tables.h   the score, the sounds, the kits, the presets (tools/gen_inc.py)      (no FM-1 calls)
-tests/inc_engine_test.c     whole performances: the spread, HOLD, taps, mute, no stuck notes
+firmware/src/inc_voice.h    the 18 voices: waves, low sample rate, bits, vibrato, filtered noise (no FM-1 calls)
+firmware/src/inc_tables.h   the sounds, the kits, the ensembles, the DEMO (tools/gen_inc.py)     (no FM-1 calls)
+firmware/src/ml_link.h      the web app's SysEx: fragments and pieces in and out                 (no FM-1 calls)
+web/minimalism.html         the web app, and In C's score (the only copy; tools/inc_score.py reads it for the tests)
+tests/inc_engine_test.c     whole performances of In C: the spread, HOLD, taps, mute, no stuck notes
+tests/web_test.mjs, tests/ml_link_test.c   the web app's chopping and frames, through the firmware's decoder
 firmware/src/platform.c     Dinghy's plumbing, unchanged
 ```
 
-The three `inc_*` files touch no hardware, so a VIBE FM port can reuse them as they are.
+The `inc_*` files and `ml_link.h` touch no hardware, so a VIBE FM port can reuse them as they are.
 
 ## Credits
 
-- ***In C*** is by **Terry Riley** (1964). This firmware is one realization of it. The rights in the composition stay with the composer.
-- The transcription of the 53 fragments follows [teropa/in-c](https://github.com/teropa/in-c) `src/score.json` (ISC), with the score's ties joined.
+- ***In C*** is by **Terry Riley** (1964). MINIMALISM plays by its rules; the score itself is not in the firmware, only in the web app, which sends it. The rights in the composition stay with the composer.
+- The transcription of the 53 fragments (in the web app) follows [teropa/in-c](https://github.com/teropa/in-c) `src/score.json` (ISC), with the score's ties joined.
 - Built on [**Dinghy**](https://github.com/zvenson/dinghy) by zvenson, on [Felucca](https://github.com/hugelton/Felucca) by Leo Kuroshita (Hügelton Instruments) and [SLOOP](https://github.com/isod89/sloop-fm1) (isod89); the SMK-37 layer by M. Geisler (genkigenki). See [LICENSING.md](LICENSING.md).
 - Dinghy's own documentation is in `docs/`: [API.md](docs/API.md), [RULES.md](docs/RULES.md), [SMK37.md](docs/SMK37.md).
 

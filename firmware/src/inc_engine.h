@@ -1,12 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* IN C's ensemble: up to 16 players walk through a piece (a list of fragments: Terry Riley's In C, 53 of them, or
- * one arranged from the pool), each one repeating its fragment until it moves on, never more than inc_spread
- * fragments ahead of the slowest one still playing (Riley's direction: stay within 2 or 3 of each other; a player on
- * HOLD does not count, the others may leave it behind); an eighth-note pulse on high C under it all. No platform
- * calls (the VIBE port takes this file as it is).
+/* The ensemble, by In C's rules: up to 16 players walk through a piece (a list of fragments from the pool: Terry
+ * Riley's In C as the web app sends it, a MIDI file chopped there, or one written on the FM-1), each one repeating its
+ * fragment until it moves on, never more than inc_spread fragments ahead of the slowest one still playing (Riley's
+ * direction: stay within 2 or 3 of each other; a player on HOLD does not count, the others may leave it behind); an
+ * eighth-note pulse on high C under it all. No score is in here, nor in the firmware. No platform calls (the VIBE port
+ * takes this file as it is).
  *
- * The pool of fragments, by id: 0..52 In C's (ROM, protected), INC_ID_USER.. the INC_NUSER user fragments
- * (inc_user[], RAM, len 0 = an empty slot), INC_ID_EDIT the editor's buffer (inc_edit). A piece: inc_piece_t, its
+ * The pool of fragments, by id: 0..INC_NUSER-1 the user fragments U1..U128 (inc_user[], RAM, len 0 = an empty slot),
+ * INC_ID_EDIT the editor's buffer (inc_edit). A piece: inc_piece_t, its
  * voices (players 1..voices play) and its list of ids; the main loop writes inc_piece, then inc_piece_ver++: the ISR
  * takes the new list at once (a player past its end goes to its last fragment). A fragment the main loop changes
  * while it plays: its notes are read as they come (memory-safe, at worst a note missed).
@@ -18,15 +19,20 @@
  * The ISR calls inc_tick() once per clock tick (24 a quarter) while the transport runs, inc_silence() when it stops.
  * The main loop writes only the requests (one writer each, no lock):
  *   inc_adv_req[p]++          a short press: p moves on at the end of the repeat it is in (waits while the spread
- *                             would break; before its entry it comes in; at #53 it ends that player's part)
+ *                             would break; before its entry it comes in; on the last one it ends that player's part)
  *   inc_hold[p]               1: p stays on its fragment (a short press still moves it on, one at a time)
  *   inc_silent                bit p: p plays on unheard (muted, or another is soloed): no sound, no MIDI
  *   inc_auto                  1: the players move on by themselves (Riley's "each at their own pace")
  *   inc_pulse_on              the pulse
  *   inc_transpose[p]          semitones added to p's notes (its instrument's register and its octave)
- *   inc_rep_min, inc_rep_max  repeats before moving on (auto), for a fragment of a bar (4 beats): a shorter one
- *                             repeats more, a longer one less (at least once). #53 too: then the player stops.
- *                             Before it comes in, a player rests 0..inc_rep_max bars (silent repeats of #1)
+ *   inc_rep_min, inc_rep_max  repeats before moving on (auto): min..max times, whatever the fragment's length. The
+ *                             last one too: then the player stops. Before it comes in, a player rests 0..inc_rep_max
+ *                             bars (silent repeats of the piece's first fragment)
+ *   inc_end                   the end of the piece: INC_END_EACH each player plays its last fragment out, the piece ends
+ *                             with the last one; INC_END_ALL a player on the last stays there (past its repeats) until
+ *                             every one is on it with its repeats played, then each leaves at the end of its repeat;
+ *                             INC_END_LOOP a player's last fragment played out, it starts again from the first, on
+ *                             its own (the others play on; the spread counts the rounds: inc_lap), never ends
  *   inc_spread                how far the players may drift apart, fragments (1..52)
  *   inc_reset_req++           start the piece again (each writer its own counter: inc_reset_req, inc_reset_rt)
  *   inc_audition              0, or a fragment's id + 1: only that fragment plays, looped, as player INC_AUD (the piano
@@ -41,11 +47,11 @@
 #define INC_NP 16u
 #define INC_PULSE 16u
 #define INC_AUD 17u                             /* the audition (inc_audition) */
-#define INC_NUSER 64u                           /* user fragments */
+#define INC_NUSER 128u                          /* user fragments (In C takes 53) */
 #define INC_UEV 32u                             /* notes in one */
 #define INC_ULEN (8u * 4u * INC_PPQN)           /* ticks, at most (8 bars) */
-#define INC_ID_USER INC_NFRAG
-#define INC_ID_EDIT (INC_NFRAG + INC_NUSER)
+#define INC_ID_USER 0u
+#define INC_ID_EDIT INC_NUSER
 #define INC_NID (INC_ID_EDIT + 1u)
 #define INC_PMAX 64u                            /* fragments in a piece */
 
@@ -57,17 +63,26 @@ static volatile uint32_t inc_piece_ver;
 static inc_piece_t inc_pc;                      /* the ISR's copy */
 static uint32_t inc_pc_ver = ~0u;
 
-static void inc_piece_inc(inc_piece_t *q)       /* In C itself: 16 players, the 53 in order */
+static void inc_frag_check(inc_ufrag_t *u)      /* one loaded or sent: in range, sorted, one note at a time
+                                                 * (one starting under another is left out), nothing past its end */
 {
-    uint32_t i;
-    q->voices = 16; q->n = INC_NFRAG;
-    for (i = 0; i < INC_PMAX; i++) q->frag[i] = (uint8_t)(i < INC_NFRAG ? i : 0u);
+    uint32_t i, j;
+    if (u->len > INC_ULEN) u->len = INC_ULEN;
+    if (u->n > INC_UEV) u->n = 0;
+    for (i = j = 0; i < u->n; i++) {
+        inc_ev_t e = u->ev[i];
+        if (e.start >= u->len || (j && e.start < u->ev[j - 1u].start + u->ev[j - 1u].dur) || !e.dur || e.note > 127u) continue;
+        if (e.start + e.dur > u->len) e.dur = (uint16_t)(u->len - e.start);
+        if (!e.vel || e.vel > 127u) e.vel = 100;
+        u->ev[j++] = e;
+    }
+    u->n = (uint8_t)j;
+    u->pad = 0;
 }
 static const inc_ufrag_t *inc_uf(uint32_t id) { return id == INC_ID_EDIT ? &inc_edit : &inc_user[id - INC_ID_USER]; }
 static uint32_t inc_flen(uint32_t id)           /* ticks (an empty one: an eighth's rest) */
 {
     uint32_t l;
-    if (id < INC_NFRAG) return INC_FRAG_LEN[id];
     if (id >= INC_NID) return INC_EIGHTH;
     l = inc_uf(id)->len;
     return l < INC_EIGHTH ? INC_EIGHTH : l > INC_ULEN ? INC_ULEN : l;
@@ -75,14 +90,13 @@ static uint32_t inc_flen(uint32_t id)           /* ticks (an empty one: an eight
 static uint32_t inc_fn(uint32_t id)             /* its notes */
 {
     uint32_t n;
-    if (id < INC_NFRAG) return (uint32_t)(INC_FRAG_EV[id + 1u] - INC_FRAG_EV[id]);
     if (id >= INC_NID) return 0;
     n = inc_uf(id)->n;
     return n > INC_UEV ? INC_UEV : n;
 }
 static const inc_ev_t *inc_fev(uint32_t id)
 {
-    return id < INC_NFRAG ? &INC_EV[INC_FRAG_EV[id]] : id < INC_NID ? inc_uf(id)->ev : INC_EV;
+    return inc_uf(id < INC_NID ? id : INC_ID_USER)->ev;
 }
 static uint32_t inc_last(void) { return inc_pc.n ? inc_pc.n - 1u : 0u; }
 static uint32_t inc_id(uint32_t i) { return inc_pc.frag[i < INC_PMAX ? i : 0u]; }   /* the fragment at place i */
@@ -93,12 +107,15 @@ static volatile uint8_t inc_adv_req[INC_NP], inc_hold[INC_NP];
 static volatile uint32_t inc_silent, inc_auto = 1, inc_pulse_on = 1, inc_reset_req, inc_reset_rt;
 static volatile int8_t inc_transpose[INC_NP];
 static volatile uint32_t inc_rep_min = 8, inc_rep_max = 20, inc_spread = 3;
+enum { INC_END_EACH = 0, INC_END_ALL = 1, INC_END_LOOP = 2 };
+static volatile uint32_t inc_end = INC_END_EACH;
 static volatile uint32_t inc_audition;
 static volatile int8_t inc_aud_transpose;
 static volatile uint32_t inc_aud_pos;           /* (the ISR writes) */
 /* the ISR writes */
 static volatile uint8_t inc_frag[INC_NP], inc_state[INC_NP], inc_adv_seen[INC_NP];
 static volatile uint32_t inc_note_cnt[INC_NP], inc_finished;
+static uint16_t inc_lap[INC_NP];                /* rounds through the piece (INC_END_LOOP) */
 
 static struct {
     uint16_t pos;                               /* the tick in the fragment's repeat */
@@ -116,15 +133,13 @@ static uint32_t inc_rand(uint32_t n)            /* 0..n-1 (xorshift32) */
     return n ? inc_rng % n : 0u;
 }
 
-static uint32_t inc_target(uint32_t id)         /* repeats before moving on: min..max for a bar, so each fragment
-                                                 * lasts about as long (8..20: a performance ~30 min at 120 BPM,
-                                                 * tests/inc_engine_test.c) */
+static uint32_t inc_target(uint32_t id)         /* repeats before moving on: min..max, as they are */
 {
-    uint32_t lo = inc_rep_min, hi = inc_rep_max, r, t;
+    uint32_t lo = inc_rep_min, hi = inc_rep_max, r;
+    (void)id;
     if (hi < lo) hi = lo;
     r = lo + inc_rand(hi - lo + 1u);
-    t = (r * 4u * INC_PPQN + inc_flen(id) / 2u) / inc_flen(id);
-    return t < 1u ? 1u : t > 255u ? 255u : t;
+    return r < 1u ? 1u : r > 255u ? 255u : r;
 }
 static uint32_t inc_wait_target(void)           /* the rest before a player comes in: 0..max bars, in repeats of the
                                                  * piece's first fragment */
@@ -198,6 +213,7 @@ static void inc_start_frag(uint32_t p, uint32_t f)   /* place f of the piece */
 static void inc_wait(uint32_t p)                /* p rests, then comes in at the top */
 {
     inc_start_frag(p, 0);
+    inc_lap[p] = 0;
     inc_state[p] = INC_WAIT;
     inc_pl[p].target = (uint8_t)inc_wait_target();
 }
@@ -226,34 +242,48 @@ static void inc_reset(uint32_t seed)            /* the piece from the top: each 
     }
 }
 
-static uint32_t inc_slowest(void)               /* the lowest fragment of those still in the piece (HOLD: not counted) */
+static uint32_t inc_at(uint32_t p) { return (uint32_t)inc_lap[p] * inc_pc.n + inc_frag[p]; }   /* the place, rounds counted */
+static uint32_t inc_slowest(void)               /* the lowest place of those still in the piece (HOLD: not counted) */
 {
-    uint32_t p, m = inc_last();
+    uint32_t p, m = 0x7FFFFFFFu;
     for (p = 0; p < INC_NP; p++)
-        if (inc_state[p] != INC_DONE && !inc_hold[p] && inc_frag[p] < m) m = inc_frag[p];
+        if (inc_state[p] != INC_DONE && !inc_hold[p] && inc_at(p) < m) m = inc_at(p);
     return m;
 }
+static uint32_t inc_all_out(void)               /* INC_END_ALL: every one (HOLD: not counted) on the last, played out */
+{
+    uint32_t q, last = inc_last();
+    for (q = 0; q < INC_NP; q++)
+        if (inc_state[q] != INC_DONE && !inc_hold[q] && (inc_state[q] != INC_PLAY || inc_frag[q] < last ||
+                                                          inc_pl[q].reps < inc_pl[q].target)) return 0;
+    return 1;
+}
 
-/* a repeat ended: move on, stay, or (at #53) leave */
+/* a repeat ended: move on, stay, or (on the last fragment) leave or (INC_END_LOOP) start again */
 static void inc_repeat_end(uint32_t p, uint32_t slowest)
 {
     uint32_t f = inc_frag[p], pending = (uint8_t)(inc_adv_req[p] - inc_adv_seen[p]);
     uint32_t sp = inc_spread < 1u ? 1u : inc_spread;
-    uint32_t last = inc_last();
-    uint32_t can = f < last && (inc_hold[p] || f + 1u <= slowest + sp);   /* (a held one moved on by a tap: free) */
+    uint32_t last = inc_last(), loop = inc_end == INC_END_LOOP;
+    uint32_t can = (f < last || loop) && (inc_hold[p] || inc_at(p) + 1u <= slowest + sp);   /* (a held one moved on by
+                                                 * a tap: free) */
+    uint32_t done;
     if (inc_pl[p].reps < 255u) inc_pl[p].reps++;
-    if (f >= last) {                        /* #53: its repeats like any other, then out (or out on a press) */
+    done = inc_auto && !inc_hold[p] && inc_pl[p].reps >= inc_pl[p].target;
+    if (f >= last && !loop) {               /* the last: its repeats like any other, then out (or on a press) */
         if (pending) inc_adv_seen[p]++;
-        if (pending || (inc_auto && !inc_hold[p] && inc_pl[p].reps >= inc_pl[p].target)) {
+        if (pending || (done && (inc_end != INC_END_ALL || inc_all_out()))) {
             inc_end_note(p);
             inc_state[p] = INC_DONE;
             return;
         }
-    } else if (pending) {
-        if (can) { inc_adv_seen[p]++; inc_start_frag(p, f + 1u); return; }   /* (blocked: the press waits) */
-    } else if (can && inc_auto && !inc_hold[p] && inc_pl[p].reps >= inc_pl[p].target) {
-        inc_start_frag(p, f + 1u);
-        return;
+    } else if (pending || done) {
+        if (can) {
+            if (pending) inc_adv_seen[p]++;
+            if (f >= last) { if (inc_lap[p] < 0xFFFFu) inc_lap[p]++; inc_start_frag(p, 0u); }   /* again, from the first */
+            else inc_start_frag(p, f + 1u);
+            return;
+        }                                       /* (blocked: the press waits) */
     }
     inc_pl[p].pos = 0;                          /* again */
     inc_pl[p].ev = 0;
@@ -287,7 +317,7 @@ static void inc_tick(void)                      /* the ISR, 24 a quarter while t
         const inc_ev_t *ev;
         if (inc_state[p] == INC_DONE) continue;
         alive++;
-        if (inc_state[p] == INC_WAIT) {         /* resting: silent repeats of #1 (on its grid), then in */
+        if (inc_state[p] == INC_WAIT) {         /* resting: silent repeats of the first (on its grid), then in */
             uint32_t pending = (uint8_t)(inc_adv_req[p] - inc_adv_seen[p]);
             if (inc_t % inc_flen(inc_id(0)) != 0u) continue;
             if (inc_t && inc_pl[p].reps < 255u) inc_pl[p].reps++;

@@ -87,5 +87,6 @@ jobs:
           body_path: build/NOTES.md
           files: |
             build/minimalism-[0-9]*.fwsc
+            web/minimalism.html
             build/SHA256SUMS
           generate_release_notes: true

@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* MINIMALISM: Terry Riley's In C (1964) on the M-VAVE FM-1, for 16 players and a pulse, and pieces of your own in the
- * same spirit. Each player has its own FM voice and its own MIDI channel; the 16 white keys are the 16 players. Built on
- * Dinghy (zvenson): platform.c is its plumbing, unchanged. The ensemble is in inc_engine.h, the voices in
- * inc_voice.h, the score in inc_tables.h (tools/gen_inc.py): none of them knows the FM-1.
+/* MINIMALISM: minimal music on the M-VAVE FM-1, by the rules of Terry Riley's In C (1964), for 16 players and a pulse.
+ * Each player has its own voice (a cheap keyboard of the 90s) and its own MIDI channel; the 16 white keys are the 16
+ * players. Built on Dinghy (zvenson): platform.c is its plumbing, unchanged. The ensemble is in inc_engine.h, the
+ * voices in inc_voice.h, the sounds in inc_tables.h (tools/gen_inc.py), the web app's link in ml_link.h: none of them
+ * knows the FM-1. No score is in the firmware: the web app (web/minimalism.html) sends In C, or any MIDI file chopped
+ * into fragments, into the user slots; a new FM-1 has the DEMO piece (MINIMALISM's own) in PIECE 1.
  *
- * What there is: FRAGMENTS (In C's 53, protected, and 64 user slots U1..U64, up to 32 notes and 8 bars each),
- * PIECES (a list of up to 64 fragments and a number of voices: IN C, protected, and PIECE 1..8), ENSEMBLES (each
- * voice's instrument, octave, level, mute and solo: E1..E8). Edits play at once and are kept until SAVE.
+ * What there is: FRAGMENTS (128 user slots U1..U128, up to 32 notes and 8 bars each), PIECES (PIECE 1..8, each a
+ * list of up to 64 fragments, a number of voices and a name), ENSEMBLES (each voice's instrument, octave, level, mute
+ * and solo: E1..E8). Edits play at once and are kept until SAVE.
  *
  *   white keys     player 1..16 (F3 .. G5). Tap: moves on to its next fragment at the end of the repeat it is in.
  *                  Hold (2 s): HOLD on / off: it stays on its fragment (its key glows). In the MIXER: mute
@@ -15,22 +17,23 @@
  *   PRESETS        the ensemble 1..8 (its edits are let go)
  *   SELECT         the voice 1..16 that ALGORITHM and OCT- / OCT+ change
  *   ALGORITHM      the selected voice's instrument: 26 that play the notes, 4 drum kits (a note's name picks a drum)
+ *   USB SysEx      the web app: fragments and pieces in and out (ml_link.h)
  *   OCT- OCT+      the selected voice an octave down / up (-3..+3)
- *   HOME           KNOB 1 / 2 the fewest / most repeats (for a fragment of a bar: shorter ones repeat more),
+ *   HOME           KNOB 1 / 2 the fewest / most repeats of a fragment (as they are, whatever its length),
  *                  KNOB 3 the spread (how many fragments the players may drift apart; HOLD does not count),
  *                  KNOB 4 tempo
  *   GLO            the MIXER, 4 pages of 4 voices, GLO again = the next page; KNOB 1..4 the levels (CC 7 out);
  *                  a white key mutes / unmutes its voice (it plays on, unheard and without MIDI; the key is lit)
- *   SEL (a tap)    ARRANGE the piece: KNOB 1 the piece (IN C, PIECE 1..8), KNOB 2 its voices, SELECT a place in
- *                  its list (the last: + to add one), ALGORITHM the fragment there (In C's and the user's), OCT- take
- *                  it out, OCT+ copy it, SEQ: edit it. SEL + key: mute (every page)
- *   SEQ (a tap)    the FRAGMENT editor (a piano roll): SELECT the fragment (In C's 1..53, U1..U64), a key writes a
+ *   SEL (a tap)    ARRANGE the piece: KNOB 1 the piece (PIECE 1..8), KNOB 2 its voices, SELECT a place in its
+ *                  list (the last: + to add one), ALGORITHM the fragment there (the slots in use), OCT- take it out,
+ *                  OCT+ copy it, SEQ: edit it. SEL + key: mute (every page)
+ *   SEQ (a tap)    the FRAGMENT editor (a piano roll): SELECT the fragment (U1..U128), a key writes a
  *                  note at the cursor and moves it on, KNOB 1 the cursor, KNOB 2 the length, KNOB 3 the velocity
  *                  (of the note there too), KNOB 4 the fragment's length, FX deletes the note, ARP a rest, OCT- /
  *                  OCT+ the keys' octave, ALGORITHM the instrument heard, PLAY: only this fragment, looped (the
  *                  ensemble waits where it is). SEQ + key: solo (every page)
  *   SAVE           what to save (SELECT: ENSEMBLE, PIECE, FRAGMENT) and where (ALGORITHM: the slot), SAVE again
- *                  writes it. Saving to another slot is a copy: an In C fragment saved to U5 is yours to edit
+ *                  writes it. Saving to another slot is a copy
  *   HOME (5 s)     HELP for the page it was pressed on; SELECT the next, any button back
  *   EDIT           SETTINGS: KNOB 1 the pulse, KNOB 2 auto (players move on by themselves), KNOB 3 SYNC AUTO /
  *                  INTERNAL; EDIT or HOME = back
@@ -147,8 +150,8 @@ static void app_audio(int32_t *out, uint32_t n)
     if (us > isr_us_max) isr_us_max = us;
 }
 
-/* ---- what survives a power-off: the settings, the 8 ensembles, the 8 pieces (one sector); the 64 user fragments
- * (blobs 0..3, 16 each) */
+/* ---- what survives a power-off: the settings, the 8 ensembles, the 8 pieces and their names (one sector); the 128
+ * user fragments (blobs 0..7, 16 each) */
 typedef struct {
     char name[12];
     uint8_t instr[16];                          /* 0..INC_NINSTR-1 */
@@ -157,16 +160,23 @@ typedef struct {
     uint16_t mute, solo;                        /* bit p */
 } ens_t;
 #define NENS INC_NPRESET
-#define NPIECE 8u                               /* PIECE 1..8 (0 is In C) */
-#define SET_VER 3u
-#define SET_HEAD uint8_t ver, tempo, pulse, autoadv, sync_int, ens, rep_min, rep_max, spread, piece, pad1, pad2
+#define NPIECE 8u                               /* PIECE 1..8 (set.piece; set.pc[0..7]) */
+#define SET_VER 4u
+#define SET_HEAD uint8_t ver, tempo, pulse, autoadv, sync_int, ens, rep_min, rep_max, spread, piece, ending, pad2
 static struct {
     SET_HEAD;
     ens_t e[NENS];                              /* as saved */
     inc_piece_t pc[NPIECE];
+    char pname[NPIECE][12];                     /* the pieces' names ("" : PIECE n) */
 } set;
+/* the versions before, read once and carried over: SET_VER 3 had In C in the firmware (fragment ids 0..52 its own,
+ * 53.. the 64 user slots; piece 0 was In C), SET_VER 2 had no pieces. Their ensembles named the old sounds: the
+ * factory ensembles of the new ones take their place */
+typedef struct { SET_HEAD; ens_t e[NENS]; inc_piece_t pc[NPIECE]; } set3_t;
 typedef struct { uint8_t instr[16]; int8_t oct[16]; uint8_t level[16]; uint16_t mute, solo; } ens2_t;
-static struct { SET_HEAD; ens2_t p[NENS]; } set2;   /* SET_VER 2 (before there were pieces): its presets are kept */
+typedef struct { SET_HEAD; ens2_t p[NENS]; } set2_t;
+static union { set3_t v3; set2_t v2; } set_old;
+#define V3_NFRAG 53u                            /* (In C's fragments, in the firmware until SET_VER 3) */
 static ens_t cur;                               /* the ensemble as it plays, with its edits */
 #define REP_MAX 64u
 #define FPB 16u                                 /* user fragments a blob */
@@ -185,9 +195,14 @@ static void set_defaults(void)
     uint32_t i;
     memset(&set, 0, sizeof set);
     set.ver = SET_VER; set.tempo = 120; set.pulse = 1; set.autoadv = 1; set.sync_int = 0; set.ens = 0;
-    set.rep_min = 8; set.rep_max = 20; set.spread = 3; set.piece = 0;
+    set.rep_min = 8; set.rep_max = 20; set.spread = 3; set.piece = 1;
     for (i = 0; i < NENS; i++) ens_factory(&set.e[i], i);
     for (i = 0; i < NPIECE; i++) set.pc[i].voices = 16;
+}
+static void set_head_from(const set2_t *o)      /* (SET_HEAD is the same in every version) */
+{
+    set.tempo = o->tempo; set.pulse = o->pulse; set.autoadv = o->autoadv; set.sync_int = o->sync_int;
+    set.ens = o->ens; set.rep_min = o->rep_min; set.rep_max = o->rep_max; set.spread = o->spread;
 }
 static void set_check(void)
 {
@@ -195,10 +210,11 @@ static void set_check(void)
     if (set.tempo < 40u || set.tempo > 240u) set.tempo = 120;
     set.pulse &= 1u; set.autoadv &= 1u; set.sync_int &= 1u;
     if (set.ens >= NENS) set.ens = 0;
-    if (set.piece > NPIECE) set.piece = 0;
+    if (set.piece < 1u || set.piece > NPIECE) set.piece = 1;
     if (set.rep_min < 1u || set.rep_min > REP_MAX) set.rep_min = 8;
     if (set.rep_max < set.rep_min || set.rep_max > REP_MAX) set.rep_max = set.rep_min;
     if (set.spread < 1u || set.spread > INC_PMAX - 1u) set.spread = 3;
+    if (set.ending > INC_END_LOOP) set.ending = INC_END_EACH;
     for (i = 0; i < NENS; i++) {
         ens_t *q = &set.e[i];
         q->name[11] = 0;
@@ -213,43 +229,50 @@ static void set_check(void)
         if (q->voices < 1u || q->voices > 16u) q->voices = 16;
         if (q->n > INC_PMAX) q->n = 0;
         for (v = 0; v < INC_PMAX; v++) if (q->frag[v] >= INC_ID_EDIT) q->frag[v] = 0;
+        set.pname[i][11] = 0;
+        for (v = 0; v < 11u; v++) if (set.pname[i][v] && (set.pname[i][v] < 0x20 || set.pname[i][v] > 0x7E)) set.pname[i][v] = '?';
     }
 }
-static void frag_check(inc_ufrag_t *u)          /* a loaded one: in range, sorted, nothing past its end */
+#define frag_check inc_frag_check
+static void demo_seed(void)                     /* a new FM-1: the DEMO piece in U1.. and PIECE 1 */
 {
-    uint32_t i, j;
-    if (u->len > INC_ULEN) u->len = INC_ULEN;
-    if (u->n > INC_UEV) u->n = 0;
-    for (i = j = 0; i < u->n; i++) {
-        inc_ev_t e = u->ev[i];
-        if (e.start >= u->len || (j && e.start < u->ev[j - 1u].start + u->ev[j - 1u].dur) || !e.dur || e.note > 127u) continue;
-        if (e.start + e.dur > u->len) e.dur = (uint16_t)(u->len - e.start);
-        if (!e.vel || e.vel > 127u) e.vel = 100;
-        u->ev[j++] = e;
+    uint32_t f, i;
+    for (f = 0; f < INC_NDEMO; f++) {
+        inc_ufrag_t *u = &inc_user[f];
+        memset(u, 0, sizeof *u);
+        u->len = INC_DEMO_LEN[f];
+        for (i = INC_DEMO_FRAG_EV[f]; i < INC_DEMO_FRAG_EV[f + 1u] && u->n < INC_UEV; i++) u->ev[u->n++] = INC_DEMO_EV[i];
+        set.pc[0].frag[f] = (uint8_t)(INC_ID_USER + f);
     }
-    u->n = (uint8_t)j;
-    u->pad = 0;
+    set.pc[0].n = INC_NDEMO; set.pc[0].voices = 16;
+    name_set(set.pname[0], INC_DEMO_NAME);
+    set.piece = 1;
 }
-static void store_load(void)
+static uint32_t store_load(void)                /* -> the blobs to write (a new FM-1: the DEMO's) */
 {
-    uint32_t i;
+    uint32_t i, v, found = 1, any = 0;
     if (settings_load(&set, sizeof set) || set.ver != SET_VER) {
-        if (!settings_load(&set2, sizeof set2) && set2.ver == 2u) {   /* the presets from before there were pieces */
-            set_defaults();
-            set.tempo = set2.tempo; set.pulse = set2.pulse; set.autoadv = set2.autoadv; set.sync_int = set2.sync_int;
-            set.ens = set2.ens; set.rep_min = set2.rep_min; set.rep_max = set2.rep_max; set.spread = set2.spread;
-            for (i = 0; i < NENS; i++) {
-                memcpy(set.e[i].instr, set2.p[i].instr, 16); memcpy(set.e[i].oct, set2.p[i].oct, 16);
-                memcpy(set.e[i].level, set2.p[i].level, 16);
-                set.e[i].mute = set2.p[i].mute; set.e[i].solo = set2.p[i].solo;
+        set_defaults();
+        if (!settings_load(&set_old.v3, sizeof set_old.v3) && set_old.v3.ver == 3u) {   /* In C was in the firmware */
+            set_head_from((const set2_t *)&set_old.v3);
+            for (i = 0; i < NPIECE; i++) {      /* the pieces keep their user fragments (ids 53.. -> 0..) */
+                inc_piece_t *o = &set_old.v3.pc[i], *q = &set.pc[i];
+                q->voices = o->voices;
+                for (v = 0; v < o->n && v < INC_PMAX; v++)
+                    if (o->frag[v] >= V3_NFRAG && o->frag[v] < V3_NFRAG + 64u) q->frag[q->n++] = (uint8_t)(o->frag[v] - V3_NFRAG);
             }
-        } else set_defaults();
+            set.piece = set_old.v3.piece ? set_old.v3.piece : 1u;
+        } else if (!settings_load(&set_old.v2, sizeof set_old.v2) && set_old.v2.ver == 2u)
+            set_head_from(&set_old.v2);         /* (before there were pieces) */
+        else found = 0;
     }
     set_check();
     cur = set.e[set.ens];
     for (i = 0; i < NFBLOB; i++)
         if (blob_load(i, &inc_user[i * FPB], FPB * sizeof inc_user[0])) memset(&inc_user[i * FPB], 0, FPB * sizeof inc_user[0]);
-    for (i = 0; i < INC_NUSER; i++) frag_check(&inc_user[i]);
+    for (i = 0; i < INC_NUSER; i++) { frag_check(&inc_user[i]); any |= inc_user[i].len; }
+    if (!found && !any) { demo_seed(); return 1u; }   /* (blob 0 holds the DEMO; the settings follow with it) */
+    return 0;
 }
 
 static uint32_t silent_mask(void) { return (uint32_t)cur.mute | (cur.solo ? (uint32_t)(uint16_t)~cur.solo : 0u); }
@@ -271,6 +294,7 @@ static void apply_mix(void)                     /* the ensemble and the settings
     inc_rep_min = set.rep_min;
     inc_rep_max = set.rep_max;
     inc_spread = set.spread;
+    inc_end = set.ending;
 }
 static int quiet(void)
 {
@@ -280,17 +304,12 @@ static int quiet(void)
 }
 
 /* ---- the pool, the pieces */
+_Static_assert(INC_NDEMO <= FPB && INC_NDEMO <= INC_PMAX, "the DEMO fits blob 0 and a piece");
 static int frag_empty(uint32_t id) { return id >= INC_ID_USER && id < INC_ID_EDIT && !inc_user[id - INC_ID_USER].len; }
 static void frag_get(uint32_t id, inc_ufrag_t *d)   /* a fragment as the editor holds it (an empty slot: a bar's rest) */
 {
     memset(d, 0, sizeof *d);
-    if (id < INC_NFRAG) {
-        uint32_t i, n = inc_fn(id);
-        const inc_ev_t *ev = inc_fev(id);
-        d->len = (uint16_t)inc_flen(id);
-        for (i = 0; i < n && i < INC_UEV; i++) d->ev[i] = ev[i];
-        d->n = (uint8_t)i;
-    } else if (id < INC_ID_EDIT) {
+    if (id < INC_ID_EDIT) {
         *d = inc_user[id - INC_ID_USER];
         if (!d->len) d->len = 4u * INC_PPQN;
     }
@@ -301,19 +320,20 @@ static uint32_t frag_first_empty(void)
     for (u = 0; u < INC_NUSER; u++) if (!inc_user[u].len) return INC_ID_USER + u;
     return INC_ID_USER;
 }
-static uint32_t pool_step(uint32_t id, int32_t e, int skip_empty)   /* e places on in the pool (around), 0..U64 */
+static uint32_t pool_step(uint32_t id, int32_t e, int skip_empty)   /* e places on in the pool (around), U1..U128 */
 {
-    int32_t i = (int32_t)id, n = e < 0 ? -e : e, d = e < 0 ? -1 : 1;
+    int32_t i = (int32_t)id, n = e < 0 ? -e : e, d = e < 0 ? -1 : 1, guard;
     while (n--) {
+        guard = (int32_t)INC_ID_EDIT;           /* (all empty: it stays) */
         do {
             i += d;
             if (i < 0) i = (int32_t)INC_ID_EDIT - 1;
             if (i >= (int32_t)INC_ID_EDIT) i = 0;
-        } while (skip_empty && frag_empty((uint32_t)i));
+        } while (skip_empty && frag_empty((uint32_t)i) && --guard > 0);
     }
     return (uint32_t)i;
 }
-static void piece_get(uint32_t k, inc_piece_t *d) { if (k) *d = set.pc[k - 1u]; else inc_piece_inc(d); }
+static void piece_get(uint32_t k, inc_piece_t *d) { *d = set.pc[(k >= 1u && k <= NPIECE ? k : 1u) - 1u]; }
 static void piece_changed(void) { inc_piece_ver++; }
 
 /* the editor's buffer: a note in, out, the length (the ISR may be playing it: each step leaves it whole) */
@@ -371,11 +391,10 @@ static uint32_t frag_hash(const inc_ufrag_t *u)
 }
 
 /* ---- the screen */
-#define C_ACC RGB(255, 196, 64)                 /* warm yellow: In C's sun */
+#define C_ACC RGB(255, 196, 64)                 /* warm yellow */
 #define C_HOLD RGB(255, 120, 40)
 #define C_MUTE RGB(220, 60, 60)
 #define C_SOLO RGB(80, 200, 255)
-#define C_USER RGB(120, 210, 140)               /* a user fragment */
 #define C_TXT RGB(210, 210, 210)
 #define C_OFF RGB(90, 90, 90)
 #define C_DARK RGB(40, 40, 40)
@@ -400,13 +419,17 @@ static char *put_oct(char *p, int32_t o)
     *p = 0;
     return p;
 }
-static char *put_frag(char *p, uint32_t id, int hash)   /* #7, U12 */
+static char *put_frag(char *p, uint32_t id, int hash)   /* U12 */
 {
-    if (id < INC_NFRAG) { if (hash) p = put(p, "#"); return put_u(p, id + 1u); }
+    (void)hash;
     if (id < INC_ID_EDIT) return put_u(put(p, "U"), id - INC_ID_USER + 1u);
     return put(p, "-");
 }
-static char *put_piece(char *p, uint32_t k) { return k ? put_u(put(p, "PIECE "), k) : put(p, "IN C"); }
+static char *put_piece(char *p, uint32_t k)     /* its name, or PIECE 3 */
+{
+    if (k >= 1u && k <= NPIECE && set.pname[k - 1u][0]) return put(p, set.pname[k - 1u]);
+    return put_u(put(p, "PIECE "), k);
+}
 
 static void cv_frame(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)   /* a 1-px outline */
 {
@@ -472,7 +495,7 @@ static void draw_cell(uint32_t p, uint32_t id, uint32_t idx, uint32_t n, uint32_
                       uint32_t pend, uint32_t selp)
 {
     char s[6];
-    uint16_t c = state == INC_DONE ? C_DARK : sil ? C_OFF : state == INC_WAIT ? C_OFF : id >= INC_ID_USER ? C_USER : C_WHITE;
+    uint16_t c = state == INC_DONE ? C_DARK : sil ? C_OFF : state == INC_WAIT ? C_OFF : C_WHITE;
     cv_begin(60, CELL_H, C_BLACK);
     cv_frame(0, 0, 60, (int32_t)CELL_H, selp ? C_WHITE : pend ? C_ACC : hold ? C_HOLD : C_DARK);
     if (hold) cv_frame(1, 1, 58, (int32_t)CELL_H - 2, C_HOLD);   /* (HOLD: a double frame) */
@@ -480,8 +503,7 @@ static void draw_cell(uint32_t p, uint32_t id, uint32_t idx, uint32_t n, uint32_
     cv_text(4, 2, &FONT_S, s, sil ? C_MUTE : selp ? C_WHITE : C_OFF);
     if (state == INC_WAIT) put(s, "-");
     else if (state == INC_DONE) put(s, "");
-    else if (id >= INC_ID_USER) { put_u(s, id - INC_ID_USER + 1u); cv_text(4, 20, &FONT_S, "U", c); }
-    else put_u(s, id + 1u);
+    else put_u(s, id - INC_ID_USER + 1u);
     cv_text(36 - text_w(&FONT_L, s) / 2, 7, &FONT_L, s, c);
     if (state != INC_DONE && n) cv_rect(3, (int32_t)CELL_H - 4, (int32_t)((idx + 1u) * 54u / n), 2, sil ? C_OFF : C_ACC);
     cv_blit((p % 4u) * 60u, GRID_Y + (p / 4u) * CELL_H);
@@ -611,13 +633,16 @@ static void draw_arr_cell(uint32_t slot, uint32_t idx, uint32_t id, uint32_t kin
     if (kind == 0u) {
         put_frag(s, id, 0);
         cv_rect(1, 1, (int32_t)ARR_W - 2, (int32_t)ARR_H - 2, occ ? RGB(60, 46, 10) : RGB(16, 16, 16));
-        cv_text((int32_t)ARR_W / 2 - text_w(&FONT_S, s) / 2, 4, &FONT_S, s, id >= INC_ID_USER ? C_USER : C_TXT);
+        cv_text((int32_t)ARR_W / 2 - text_w(&FONT_S, s) / 2, 4, &FONT_S, s, C_TXT);
     } else if (kind == 1u) cv_text((int32_t)ARR_W / 2 - 4, 4, &FONT_S, "+", C_OFF);
     if (curs) cv_frame(0, 0, (int32_t)ARR_W, (int32_t)ARR_H, C_WHITE);
     (void)idx;
     cv_blit((slot % ARR_COLS) * ARR_W, ARR_Y + (slot / ARR_COLS) * ARR_H);
 }
 
+/* K4 on SETTINGS, in this order: all wait on the last, every voice plays out, each again from the first */
+static const uint8_t END_ORDER[3] = {INC_END_ALL, INC_END_EACH, INC_END_LOOP};
+static const char *const END_NAME[3] = {"K4 END  EVERY VOICE OUT", "K4 END  AFTER THE LAST", "K4 END  LOOP FROM THE TOP"};
 static void draw_settings(void)
 {
     char s[40], *p;
@@ -626,10 +651,11 @@ static void draw_settings(void)
     draw_text_box(0, GRID_Y + 34u, 240, &FONT_S, set.pulse ? "K1 PULSE  ON" : "K1 PULSE  OFF", C_TXT, 1);
     draw_text_box(0, GRID_Y + 54u, 240, &FONT_S, set.autoadv ? "K2 AUTO  ON" : "K2 AUTO  OFF", C_TXT, 1);
     draw_text_box(0, GRID_Y + 74u, 240, &FONT_S, set.sync_int ? "K3 SYNC  INTERNAL" : "K3 SYNC  AUTO", C_TXT, 1);
+    draw_text_box(0, GRID_Y + 94u, 240, &FONT_S, END_NAME[set.ending <= INC_END_LOOP ? set.ending : 0u], C_TXT, 1);
     p = put(s, "DSP "); p = put_u(p, isr_us_max); put(p, " US OF 5800");
-    draw_text_box(0, GRID_Y + 110u, 240, &FONT_S, s, C_OFF, 1);
-    draw_text_box(0, GRID_Y + 134u, 240, &FONT_S, APP_NAME, C_ACC, 1);
-    draw_text_box(0, GRID_Y + 154u, 240, &FONT_S, "IN C  TERRY RILEY 1964", C_OFF, 1);
+    draw_text_box(0, GRID_Y + 122u, 240, &FONT_S, s, C_OFF, 1);
+    draw_text_box(0, GRID_Y + 142u, 240, &FONT_S, APP_NAME, C_ACC, 1);
+    draw_text_box(0, GRID_Y + 162u, 240, &FONT_S, "PIECES: WEB/MINIMALISM.HTML", C_OFF, 1);
 }
 
 /* SAVE / LOAD: what (an ENSEMBLE, a PIECE, a FRAGMENT), saved to which slot or loaded from which */
@@ -652,7 +678,7 @@ static void draw_save(uint32_t what, uint32_t to, uint32_t ed_src, uint32_t fed,
     } else if (what == SV_PIECE) {
         p = put_piece(a, set.piece); if (ped) put(p, "*");
         put_piece(put(b, "TO "), to);
-        st = !set.pc[to - 1u].n ? "AN EMPTY SLOT" : to == set.piece ? "INTO ITSELF" : "REPLACES IT";
+        st = !set.pc[to - 1u].n ? "AN EMPTY SLOT" : to == set.piece ? "INTO ITSELF" : "REPLACES IT";   /* (to: 1..8) */
     } else if (what == SV_FRAG) {
         p = put_frag(a, ed_src, 1); if (fed) put(p, "*");
         put_frag(put(b, "TO "), INC_ID_USER + to, 1);
@@ -664,7 +690,7 @@ static void draw_save(uint32_t what, uint32_t to, uint32_t ed_src, uint32_t fed,
     } else if (what == LD_PIECE) {
         p = put_piece(a, set.piece); if (ped) put(p, "*");
         put_piece(put(b, "LOAD "), to);
-        st = ped ? "ITS EDITS ARE LET GO" : to && !set.pc[to - 1u].n ? "AN EMPTY PIECE" : "FROM THE TOP";
+        st = ped ? "ITS EDITS ARE LET GO" : !set.pc[to - 1u].n ? "AN EMPTY PIECE" : "FROM THE TOP";
     } else {
         p = put_frag(a, ed_src, 1); if (fed) put(p, "*");
         put_frag(put(b, "LOAD "), to, 1);
@@ -683,10 +709,10 @@ static const char *const HELP_TITLE[NHELP] = {"THE PLAYERS (HOME)", "THE MIXER (
 static const char *const HELP_TEXT[NHELP][HELP_LINES] = {
     {"WHITE KEY TAP  MOVE ON", "WHITE KEY 2 S  HOLD ON/OFF", "PLAY START/STOP  REC THE TOP", "SELECT     THE VOICE", "ALGORITHM  ITS INSTRUMENT", "OCT- OCT+  ITS OCTAVE", "PRESETS    ENSEMBLE 1-8", "K1 K2  FEWEST/MOST REPEATS", "K3 THE SPREAD   K4 TEMPO", "SEL+KEY MUTE  SEQ+KEY SOLO", "GLO MIXER    SEL ARRANGE", "SEQ EDITOR   EDIT SETTINGS"},
     {"GLO AGAIN  THE NEXT 4", "K1-K4      THEIR LEVELS", "WHITE KEY  MUTE ITS VOICE", "SEQ+KEY    SOLO", "SELECT     THE VOICE", "", "A LEVEL SENDS CC 7 ON ITS", "CHANNEL. A MUTED VOICE PLAYS", "ON, UNHEARD AND NO MIDI.", "", "HOME       BACK"},
-    {"K1 THE PIECE: IN C, 1-8", "K2 ITS VOICES 1-16", "K4 TEMPO", "SELECT     A PLACE (+: ADD)", "ALGORITHM  ITS FRAGMENT", "OCT-       TAKE IT OUT", "OCT+       COPY IT AFTER", "SEQ        EDIT IT", "           (ON +: A NEW ONE)", "SAVE SAVE  KEEP THE PIECE", "IN C IS PROTECTED: SAVE IT", "INTO PIECE 1-8 TO CHANGE IT"},
-    {"SELECT     #1-53, U1-U64", "ANY KEY    NOTE AT CURSOR", "K1 CURSOR  K2 LENGTH", "K3 VELOCITY", "K4 THE FRAGMENT LENGTH", "FX DELETE NOTE  ARP A REST", "OCT- OCT+  THE KEY OCTAVE", "ALGORITHM  THE SOUND HEARD", "PLAY       LOOP IT ALONE", "SAVE SAVE  KEEP IT (U1-64)", "#1-53 ARE PROTECTED: SAVE", "ONE INTO A U SLOT TO COPY"},
+    {"K1 THE PIECE 1-8", "K2 ITS VOICES 1-16", "K4 TEMPO", "SELECT     A PLACE (+: ADD)", "ALGORITHM  ITS FRAGMENT", "OCT-       TAKE IT OUT", "OCT+       COPY IT AFTER", "SEQ        EDIT IT", "           (ON +: A NEW ONE)", "SAVE SAVE  KEEP THE PIECE", "IN C, MIDI FILES: FROM THE", "WEB APP MINIMALISM.HTML"},
+    {"SELECT     U1-U128", "ANY KEY    NOTE AT CURSOR", "K1 CURSOR  K2 LENGTH", "K3 VELOCITY", "K4 THE FRAGMENT LENGTH", "FX DELETE NOTE  ARP A REST", "OCT- OCT+  THE KEY OCTAVE", "ALGORITHM  THE SOUND HEARD", "PLAY       LOOP IT ALONE", "SAVE SAVE  KEEP IT", "SAVED TO ANOTHER SLOT:", "A COPY"},
     {"SELECT     WHAT:", "  SAVE ENSEMBLE PIECE FRAG", "  LOAD ENSEMBLE PIECE FRAG", "ALGORITHM  THE SLOT", "SAVE AGAIN DO IT", "OTHERS     CANCEL", "", "SAVED TO ANOTHER SLOT: COPY", "A LOAD LETS EDITS GO", "* MARKS UNSAVED EDITS", "FLASH IS WRITTEN AT STOP"},
-    {"K1         PULSE ON/OFF", "K2         AUTO: PLAYERS", "           MOVE ON ALONE", "K3         SYNC AUTO/INT", "", "MIDI OUT   VOICE N ON CH N", "           KITS: GM DRUMS", "MIDI IN    A CLOCK LEADS,", "           START: THE TOP", "MASTER     VOLUME", "", "HOLD HOME 5 S  THIS HELP"},
+    {"K1         PULSE ON/OFF", "K2         AUTO: PLAYERS", "           MOVE ON ALONE", "K3         SYNC AUTO/INT", "K4 END     AFTER THE LAST/", "           EVERY VOICE/LOOP", "MIDI OUT   VOICE N ON CH N", "           KITS: GM DRUMS", "MIDI IN    A CLOCK LEADS,", "           START: THE TOP", "MASTER     VOLUME", "HOLD HOME 5 S  THIS HELP"},
 };
 static void draw_help(uint32_t t)               /* the whole screen */
 {
@@ -710,17 +736,63 @@ enum { PG_HOME, PG_MIX, PG_SET, PG_ED, PG_ARR, PG_SAVE, PG_HELP };
 #define MSG_MS 1500u
 
 static int32_t clampi(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+/* what the main loop and the web app's link share: unsaved settings / fragment blobs, the last change, the editor's
+ * fragment, and a count of the link's changes (the screen draws again) */
+static uint32_t dirty, fdirty, t_change, ed_src = INC_ID_USER, ml_changes;
+
+/* ---- the web app's link (ml_link.h): what it puts goes where an edit saved on the FM-1 would */
+static void ml_check(inc_ufrag_t *u) { frag_check(u); }
+static void ml_apply_frag(uint32_t slot, const inc_ufrag_t *u)
+{
+    static inc_ufrag_t t;
+    uint32_t id = INC_ID_USER + slot, clean;
+    frag_get(ed_src, &t);
+    clean = ed_src == id && !memcmp(&t, &inc_edit, sizeof t);   /* (the editor shows it, unedited: it follows) */
+    inc_user[slot] = *u;
+    if (clean) frag_get(id, &inc_edit);
+    fdirty |= 1u << (slot / FPB);
+    t_change = fm1_ms;
+    ml_changes++;
+}
+static void ml_apply_piece(uint32_t k, const inc_piece_t *q, const char *name, uint32_t flags)
+{
+    set.pc[k] = *q;
+    name_set(set.pname[k], name);
+    if (flags & 1u) set.piece = (uint8_t)(k + 1u);
+    if (set.piece == k + 1u) {                  /* the piece playing: the new list at once (flag 1: from the top) */
+        inc_piece = set.pc[k];
+        piece_changed();
+        if (flags & 1u) inc_reset_req++;
+    }
+    dirty = 1;
+    t_change = fm1_ms;
+    ml_changes++;
+}
+static void ml_get_piece(uint32_t k, inc_piece_t *q, char *name)
+{
+    *q = set.pc[k];
+    memcpy(name, set.pname[k], 12);
+}
+static void ml_apply_save(void) { t_change = fm1_ms - 2001u; }   /* (the save waits for a stop, as ever) */
+static void ml_state(uint32_t *unsaved, uint32_t *playing, uint32_t *piece)
+{
+    *unsaved = dirty || fdirty;
+    *playing = clk_run;
+    *piece = set.piece;
+}
+#include "ml_link.h"
 static uint8_t wrap_instr(uint32_t i, int32_t e) { return (uint8_t)(((int32_t)i + e % (int32_t)INC_NINSTR + (int32_t)INC_NINSTR) % (int32_t)INC_NINSTR); }
 
 static void app_main(void)
 {
-    uint32_t prev = 0, dirty = 0, fdirty = 0, t_change = 0, page = PG_HOME, mix_page = 0, redraw = 1, was_run = 0, w, sel = 0;
+    uint32_t prev = 0, page = PG_HOME, mix_page = 0, redraw = 1, was_run = 0, w, sel = 0;
     uint32_t h1_drawn = ~0u, h2_drawn = ~0u, h3_drawn = ~0u, cell_drawn[16], dot_drawn = 0, strip_drawn[4];
     uint32_t set_drawn = ~0u, t_down[16] = {0}, armed = 0, flash_t[16] = {0}, cnt_seen[16] = {0};
     uint32_t cc_dirty = 0, cc_t = 0, mix_sig = ~0u, msg_t = 0, msg_n = 0;
-    uint32_t ed_src = INC_ID_USER, ed_pos = 0, ed_len = INC_EIGHTH, ed_vel = 100, ed_drawn = ~0u, st_drawn = ~0u, ph_drawn = 0;
+    uint32_t ed_pos = 0, ed_len = INC_EIGHTH, ed_vel = 100, ed_drawn = ~0u, st_drawn = ~0u, ph_drawn = 0;
     uint32_t seq_used = 0, sel_used = 0, arr_cur = 0, arr_drawn[ARR_COLS * ARR_ROWS], pv_n = 0;
-    uint32_t sv_what = SV_ENS, sv_to[SV_N] = {0, 1, 0, 0, 0, 0}, sv_ret = PG_HOME, sv_drawn = ~0u, ed_ret = PG_HOME, white_mask = 0;
+    uint32_t ml_seen = 0, sv_what = SV_ENS, sv_to[SV_N] = {0, 1, 0, 0, 1, 0}, sv_ret = PG_HOME, sv_drawn = ~0u, ed_ret = PG_HOME, white_mask = 0;
     uint32_t home_t = 0, home_armed = 0, help_ret = PG_HOME, help_t = 0, help_drawn = ~0u;
     int32_t ed_oct = 0;
     const char *msg = 0;
@@ -728,7 +800,8 @@ static void app_main(void)
     static inc_ufrag_t tmp_f;
     static inc_piece_t tmp_p;
     static const uint8_t KN[4] = {ENC_KNOB1, ENC_KNOB2, ENC_KNOB3, ENC_KNOB4};
-    store_load();
+    fdirty = store_load();
+    dirty = fdirty != 0u;                       /* (a new FM-1: the DEMO and the settings to flash, once) */
     clk_tempo = set.tempo;
     clock_set_sync(set.sync_int);
     iv_init();
@@ -746,6 +819,13 @@ static void app_main(void)
         int32_t e;
         uint8_t m0, m1, m2;
         if (mirror_poll()) redraw = 1;
+        ml_poll();
+        if (ml_changes != ml_seen) {            /* the web app put a fragment or a piece */
+            ml_seen = ml_changes;
+            if (arr_cur > inc_piece.n) arr_cur = inc_piece.n;
+            if (page != PG_HELP && page != PG_SAVE) redraw = 1;
+            else if (page == PG_SAVE) sv_drawn = ~0u;
+        }
         platform_poll();
         clock_poll();
         while (midi_get(&m0, &m1, &m2)) {}      /* (notes in play nothing here: clock and transport came by the hook) */
@@ -839,6 +919,7 @@ static void app_main(void)
                     p = put_u(put(p, "E"), sv_to[0] + 1u);
                     dirty = 1;
                 } else if (sv_what == SV_PIECE) {
+                    if (sv_to[1] != set.piece) memcpy(set.pname[sv_to[1] - 1u], set.pname[set.piece - 1u], 12);   /* (a copy: its name too) */
                     set.pc[sv_to[1] - 1u] = inc_piece; set.piece = (uint8_t)sv_to[1];
                     p = put_piece(p, sv_to[1]);
                     dirty = 1;
@@ -859,8 +940,7 @@ static void app_main(void)
                 sv_ret = page;
                 sv_what = page == PG_ED ? SV_FRAG : page == PG_ARR ? SV_PIECE : SV_ENS;
                 sv_to[0] = set.ens;
-                if (set.piece) sv_to[1] = set.piece;
-                else { for (w = 1; w <= NPIECE && set.pc[w - 1u].n; w++) {} sv_to[1] = w <= NPIECE ? w : 1u; }
+                sv_to[1] = set.piece;
                 sv_to[2] = (ed_src >= INC_ID_USER && ed_src < INC_ID_EDIT ? ed_src : frag_first_empty()) - INC_ID_USER;
                 sv_to[LD_ENS] = set.ens; sv_to[LD_PIECE] = set.piece; sv_to[LD_FRAG] = ed_src;
                 page = PG_SAVE;
@@ -944,7 +1024,7 @@ static void app_main(void)
                 else if (sv_what == SV_PIECE) sv_to[1] = (uint32_t)clampi((int32_t)sv_to[1] + e, 1, (int32_t)NPIECE);
                 else if (sv_what == SV_FRAG) sv_to[2] = (uint32_t)clampi((int32_t)sv_to[2] + e, 0, (int32_t)INC_NUSER - 1);
                 else if (sv_what == LD_ENS) sv_to[LD_ENS] = (uint32_t)clampi((int32_t)sv_to[LD_ENS] + e, 0, (int32_t)NENS - 1);
-                else if (sv_what == LD_PIECE) sv_to[LD_PIECE] = (uint32_t)clampi((int32_t)sv_to[LD_PIECE] + e, 0, (int32_t)NPIECE);
+                else if (sv_what == LD_PIECE) sv_to[LD_PIECE] = (uint32_t)clampi((int32_t)sv_to[LD_PIECE] + e, 1, (int32_t)NPIECE);
                 else sv_to[LD_FRAG] = pool_step(sv_to[LD_FRAG], e, 1);   /* (the fragments there are) */
             } else cur.instr[sel] = wrap_instr(cur.instr[sel], e);
         }
@@ -992,7 +1072,7 @@ static void app_main(void)
             }
         } else if (page == PG_ARR) {
             if ((e = fm1_enc_take(ENC_KNOB1)) != 0) {   /* the piece (its edits let go), from the top */
-                uint32_t k = (uint32_t)clampi((int32_t)set.piece + e, 0, (int32_t)NPIECE);
+                uint32_t k = (uint32_t)clampi((int32_t)set.piece + e, 1, (int32_t)NPIECE);
                 if (k != set.piece) {
                     set.piece = (uint8_t)k;
                     piece_get(k, &inc_piece);
@@ -1014,7 +1094,11 @@ static void app_main(void)
             if ((e = fm1_enc_take(ENC_KNOB1)) != 0) { set.pulse = e > 0; chg = 1; }
             if ((e = fm1_enc_take(ENC_KNOB2)) != 0) { set.autoadv = e > 0; chg = 1; }
             if ((e = fm1_enc_take(ENC_KNOB3)) != 0) { set.sync_int = e > 0; clock_set_sync(set.sync_int); chg = 1; }
-            fm1_enc_take(ENC_KNOB4);
+            if ((e = fm1_enc_take(ENC_KNOB4)) != 0) {
+                int32_t o = set.ending == INC_END_ALL ? 0 : set.ending == INC_END_LOOP ? 2 : 1;
+                set.ending = END_ORDER[clampi(o + (e > 0 ? 1 : -1), 0, 2)];
+                chg = 1;
+            }
             if (chg) set_drawn = ~0u;
         }
         if (chg) { dirty = 1; t_change = fm1_ms; }
@@ -1115,6 +1199,15 @@ static void app_main(void)
             if (clk_ui_beat != beat_seen) { beat_seen = clk_ui_beat; beat_t = fm1_ms; }
             fm1_led_key(BTN_PLAY, run && fm1_ms - beat_t > 90u);
         }
+        {   /* every button that does something on this page glows (lit above: on top); ENV, LFO: never */
+            static const uint8_t ALL[12] = {BTN_HOME, BTN_GLO, BTN_EDIT, BTN_SEQ, BTN_SEL, BTN_SAVE, BTN_PLAY, BTN_REC,
+                                            BTN_OCT_DOWN, BTN_OCT_UP, BTN_FX, BTN_ARP};
+            uint32_t fn = 1u << BTN_HOME | 1u << BTN_GLO | 1u << BTN_EDIT | 1u << BTN_SEQ | 1u << BTN_SEL | 1u << BTN_SAVE;
+            if (page == PG_ED) fn |= 1u << BTN_PLAY | 1u << BTN_OCT_DOWN | 1u << BTN_OCT_UP | 1u << BTN_FX | 1u << BTN_ARP;
+            else if (page == PG_ARR) fn |= 1u << BTN_PLAY | 1u << BTN_REC | (arr_cur < inc_piece.n ? 1u << BTN_OCT_DOWN | 1u << BTN_OCT_UP : 0u);
+            else if (page != PG_SAVE && page != PG_HELP) fn |= 1u << BTN_PLAY | 1u << BTN_REC | 1u << BTN_OCT_DOWN | 1u << BTN_OCT_UP;
+            for (w = 0; w < 12u; w++) fm1_led_key_glow(ALL[w], (int)(fn >> ALL[w] & 1u));
+        }
 
         /* the screen: only what changed */
         if (redraw) {
@@ -1203,7 +1296,7 @@ static void app_main(void)
             uint32_t sig = sv_what | sv_to[sv_what] << 3 | fed << 10 | ped << 11 | ened << 12;
             if (sig != sv_drawn) { sv_drawn = sig; draw_save(sv_what, sv_to[sv_what], ed_src, fed, ped, ened); }
         } else {
-            uint32_t sig = set.pulse | set.autoadv << 1 | set.sync_int << 2 | (isr_us_max / 50u) << 3;
+            uint32_t sig = set.pulse | set.autoadv << 1 | set.sync_int << 2 | (uint32_t)set.ending << 3 | (isr_us_max / 50u) << 5;
             if (sig != set_drawn) { set_drawn = sig; draw_settings(); }
         }
 

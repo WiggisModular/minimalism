@@ -15,14 +15,14 @@ complete source under the same licence too.
 | From OberVave: the storage (blobs, slots), `LCD_IDLE`, the SMK-37 wiring of `platform.c`, `store.h`, the pad event queue in `smk_input.h`, `tests/smk_flash_test.c`, `tests/run_tests.sh`, the CI workflow | Copyright (C) 2026 zvenson |
 | From OberVave (0.6): `firmware/src/kit_clock.h` (the MIDI clock lock), `kit_midi.h`, `kit_backup.h`, `kit_link.h`, `kit_mirror.h` and the mirror hooks in `lcd.c`, `MIDI_RT_HOOK` in `usb.c` and `midi_uart.c`; `tests/clock_sync_test.py`, `tests/backup_test.c` | Copyright (C) 2026 zvenson; the backup asked for by dmochen (zvenson/obervave#15) |
 | The wiring `platform.c`, the host mode `tests/`, the docs in `docs/` (Dinghy's app `dinghy.c`, from which `minimalism.c` started) | zvenson |
-| MINIMALISM: `firmware/src/minimalism.c`, `inc_engine.h`, `inc_voice.h`, `inc_tables.h`, `tools/gen_inc.py`, `tests/inc_engine_test.c`, `tests/scripts/inc.txt`, `assets/logo.svg` | the MINIMALISM authors, GPL-3.0-only |
+| MINIMALISM: `firmware/src/minimalism.c`, `inc_engine.h`, `inc_voice.h`, `inc_tables.h`, `ml_link.h`, the web app `web/minimalism.html` (but for In C's score in it, below), `tools/gen_inc.py`, `tools/score_fmt.py`, `tools/inc_score.py`, the DEMO piece, `tests/inc_engine_test.c`, `tests/ml_link_test.c`, `tests/web_test.mjs`, `tests/sound_tour.c`, `tests/scripts/inc.txt`, `assets/logo.svg` | the MINIMALISM authors, GPL-3.0-only |
 
 ## Third-party material
 
 | What | Licence | Where |
 | --- | --- | --- |
 | The screen mirror: `firmware/src/screen_mirror/` (`screen_mirror.c`, `.h`), Copyright (c) 2026 Patrick F. Kellogg, for his [FM-1 Mirror](https://github.com/pfkellogg/fm1-mirror) app | MIT | `firmware/src/screen_mirror/LICENSE` |
-| *In C* (1964) by Terry Riley: the 53 fragments, transcribed into `tools/gen_inc.py` / `firmware/src/inc_tables.h` after [teropa/in-c](https://github.com/teropa/in-c) `src/score.json` (Copyright (c) Tero Parviainen) | the transcription ISC; the composition is Terry Riley's | <https://github.com/teropa/in-c/blob/master/LICENSE.md> |
+| *In C* (1964) by Terry Riley: the 53 fragments, transcribed into the web app, `web/minimalism.html` (its `in-c-score` block, the only copy in this tree; the firmware has none), after [teropa/in-c](https://github.com/teropa/in-c) `src/score.json` (Copyright (c) Tero Parviainen) | the transcription ISC; the composition is Terry Riley's | <https://github.com/teropa/in-c/blob/master/LICENSE.md> |
 | Terminus font 8x16 (ter-u16n), rendered into `firmware/gen/felucca_font.h` | SIL OFL 1.1 | `assets/fonts/Terminus-LICENSE.txt` |
 | JieLi AC79 SDK: `uboot.boot`, `cfg_tool.bin`, `eq_cfg_hw.bin` are read from your SDK checkout at build time and placed in the package; no SDK files are in this tree | Apache-2.0 | <https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK> |
 

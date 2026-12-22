@@ -4,7 +4,7 @@
 # (both boards write the same build/ intermediates; the tests expect the FM-1 binaries):
 #   BOARD=smk37 sh build.sh; BOARD=smk37 MODEL=elite sh build.sh; BOARD=smk37 MODEL=mke sh build.sh; sh build.sh
 #   sh tests/run_tests.sh
-# The FM-1 app on the host (tests/run_host.sh), MIDI and the SMK-37 on the host (tests/scripts), the flash map, the
+# Needs node (the web app's test). The FM-1 app on the host (tests/run_host.sh), MIDI and the SMK-37 on the host (tests/scripts), the flash map, the
 # update path (ota.c, the loader, tools/fm1_install.py; from the fm1-to-smk37 kit's reference layer,
 # genkigenki/sloop-fm1 smk37) and the packages.
 set -e
@@ -22,8 +22,14 @@ run "FM-1 app on the host: the default script plays, screens and sound" sh tests
 run "MINIMALISM on the host: PLAY, a tap, a HOLD, mute, solo, the mixer, the settings, STOP" sh tests/run_host.sh tests/scripts/inc.txt
 run "MINIMALISM on the SMK-37 host: the same script (the pads are the white keys)" env BOARD=smk37 sh tests/run_host.sh tests/scripts/inc_smk37.txt
 run "MIDI in on the host: USB, the TRS jack, a clock (Dinghy's script: MINIMALISM plays nothing from notes in)" sh tests/run_host.sh tests/scripts/midi.txt
-$CC -Ifirmware/src -o "$OUT/inc_engine_test" tests/inc_engine_test.c
-run "IN C's ensemble: whole performances, the spread, HOLD, taps, mute, no stuck notes (inc_engine.h)" "$OUT/inc_engine_test"
+python3 tools/inc_score.py --header build/gen/inc_score.h >/dev/null   # (In C from the web app, for the tests only)
+$CC -Ifirmware/src -Ibuild/gen -o "$OUT/inc_engine_test" tests/inc_engine_test.c
+run "the ensemble: whole performances of In C, the spread, HOLD, taps, mute, no stuck notes (inc_engine.h)" "$OUT/inc_engine_test"
+run "the web app (web/minimalism.html): MIDI files, voices, chopping, In C, the SysEx frames" node tests/web_test.mjs
+$CC -Ifirmware/src -Ibuild/gen -o "$OUT/ml_link_test" tests/ml_link_test.c
+run "the web app's link (ml_link.h): In C from the web app's frames into U1..U53, HELLO, GET, ranges, overlaps" "$OUT/ml_link_test" "$OUT/in_c.syx"
+$CC -Ifirmware/src -o "$OUT/sound_tour" tests/sound_tour.c -lm
+run "the sounds (inc_voice.h): every instrument and drum, none louder than the kicks -> build/host/sounds.wav" "$OUT/sound_tour" "$OUT/sounds.wav"
 run "MIDI clock sync: locked to a master for 5 minutes, no drift (kit_clock.h)" python3 tests/clock_sync_test.py
 $CC -Ifirmware/hal -Ifirmware/src -o "$OUT/backup_test" tests/backup_test.c
 run "backup over SysEx: HELLO, READ, ERASE, WRITE, DONE, the region guard (kit_backup.h)" "$OUT/backup_test"

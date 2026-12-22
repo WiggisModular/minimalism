@@ -1,0 +1,835 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MINIMALISM fragments</title>
+<style>
+:root {
+  --bg: #f6f4ef; --panel: #ffffff; --ink: #1d1c1a; --muted: #6d6a63; --line: #dedad1;
+  --acc: #d99a1e; --acc-ink: #1d1c1a; --ok: #2f8a4f; --bad: #c0392b; --roll: #f0ede6; --note: #c97d10;
+  --cut: #2b6fd6; --frag-a: rgba(217,154,30,.10); --frag-b: rgba(43,111,214,.07);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121211; --panel: #1c1b19; --ink: #ecebe6; --muted: #9a968c; --line: #33312d;
+    --acc: #ffc440; --acc-ink: #121211; --ok: #57c27c; --bad: #ff6b5b; --roll: #232220; --note: #ffb52e;
+    --cut: #6aa5ff; --frag-a: rgba(255,196,64,.10); --frag-b: rgba(106,165,255,.08);
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 16px; border-bottom: 1px solid var(--line); }
+header h1 { margin: 0; font-size: 18px; letter-spacing: .08em; }
+header h1 small { font-weight: 400; color: var(--muted); letter-spacing: 0; margin-left: 6px; }
+main { max-width: 1080px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; }
+section h2 { margin: 0 0 12px; font-size: 15px; display: flex; gap: 8px; align-items: baseline; }
+section h2 .n { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--acc); color: var(--acc-ink); font-size: 12px; }
+.row { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+button, .btn { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+button:hover:not(:disabled), .btn:hover { border-color: var(--muted); }
+button.primary { background: var(--acc); color: var(--acc-ink); border-color: var(--acc); font-weight: 600; }
+button:disabled { opacity: .45; cursor: default; }
+input[type=text], input[type=number], select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+input[type=number] { width: 72px; }
+label { display: inline-flex; gap: 6px; align-items: center; }
+.drop { border: 2px dashed var(--line); border-radius: 10px; padding: 18px; text-align: center; }
+.drop.over { border-color: var(--acc); }
+.voices { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+.voice { border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; cursor: pointer; }
+.voice.sel { border-color: var(--acc); box-shadow: 0 0 0 2px var(--acc) inset; }
+.voice b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.timeline { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--roll); }
+.timeline canvas { display: block; cursor: crosshair; }
+.frags { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.frag { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px 8px; cursor: pointer; min-width: 0; }
+.frag.playing { border-color: var(--acc); }
+.frag.warn { border-color: var(--bad); }
+.frag canvas { width: 100%; height: 40px; display: block; background: var(--roll); border-radius: 4px; margin-top: 4px; }
+.frag .t { display: flex; justify-content: space-between; gap: 6px; font-size: 13px; }
+.frag .t b { white-space: nowrap; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); font-size: 13px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.dot.on { background: var(--ok); } .dot.bad { background: var(--bad); }
+.bar { height: 6px; background: var(--roll); border-radius: 3px; overflow: hidden; }
+.bar > i { display: block; height: 100%; width: 0; background: var(--acc); transition: width .1s; }
+.log { font: 12px/1.5 ui-monospace, Menlo, monospace; color: var(--muted); max-height: 140px; overflow: auto; white-space: pre-wrap; }
+.err { color: var(--bad); }
+.okc { color: var(--ok); }
+.slots { display: grid; grid-template-columns: repeat(32, 1fr); gap: 2px; max-width: 520px; }
+.slots i { height: 9px; border-radius: 2px; background: var(--roll); border: 1px solid var(--line); }
+.slots i.used { background: var(--muted); border-color: var(--muted); }
+.slots i.mine { background: var(--acc); border-color: var(--acc); }
+.slots i.over { background: var(--bad); border-color: var(--bad); }
+footer { max-width: 1080px; margin: 0 auto; padding: 8px 16px 32px; color: var(--muted); font-size: 13px; }
+footer a { color: inherit; }
+@media (max-width: 600px) { .slots { grid-template-columns: repeat(16, 1fr); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>MINIMALISM <small>fragments for the FM-1</small></h1>
+  <div class="row">
+    <span class="chip" id="devChip"><span class="dot" id="devDot"></span><span id="devText">Not connected</span></span>
+    <select id="outSel" hidden title="MIDI out"></select>
+    <button id="connectBtn">Connect FM-1</button>
+  </div>
+</header>
+
+<main>
+  <section>
+    <h2><span class="n">1</span> Source</h2>
+    <div class="drop" id="drop">
+      <div class="row" style="justify-content:center">
+        <label class="btn">Open a MIDI file<input type="file" id="fileIn" accept=".mid,.midi,audio/midi" hidden></label>
+        <span class="muted">or drop one here, or</span>
+        <button id="incBtn">Use In C (Terry Riley, 1964)</button>
+      </div>
+      <p class="muted small" id="srcInfo" style="margin:10px 0 0">Nothing loaded.</p>
+    </div>
+  </section>
+
+  <section id="voiceSec" hidden>
+    <h2><span class="n">2</span> Voice <span class="muted small">which part to chop</span></h2>
+    <div class="voices" id="voices"></div>
+    <div class="row small" style="margin-top:12px">
+      <label>Chords become <select id="monoSel">
+        <option value="top">the top note</option><option value="bottom">the bottom note</option><option value="first">the first note</option>
+      </select></label>
+      <span class="muted">An FM-1 player plays one note at a time.</span>
+    </div>
+  </section>
+
+  <section id="chopSec" hidden>
+    <h2><span class="n">3</span> Chop <span class="muted small">click the timeline to add or remove a cut</span></h2>
+    <div class="row small" style="margin-bottom:12px">
+      <label>Cut <select id="modeSel">
+        <option value="bars">every</option><option value="rests">at rests of at least</option>
+      </select></label>
+      <select id="lenSel">
+        <option value="24">1 beat</option><option value="48">2 beats</option><option value="bar1" selected>1 bar</option>
+        <option value="bar2">2 bars</option><option value="bar4">4 bars</option><option value="bar8">8 bars</option>
+      </select>
+      <select id="gapSel" hidden>
+        <option value="6">a 16th</option><option value="12">an eighth</option><option value="24" selected>a beat</option><option value="48">2 beats</option>
+      </select>
+      <label>Grid <select id="gridSel">
+        <option value="6" selected>16th</option><option value="3">32nd</option><option value="4">16th triplet</option><option value="12">8th</option><option value="1">off</option>
+      </select></label>
+      <label>Transpose <input type="number" id="transIn" value="0" min="-24" max="24"></label>
+      <label><input type="checkbox" id="skipChk" checked> skip empty</label>
+      <label><input type="checkbox" id="mergeChk" checked> merge repeats</label>
+      <label><input type="checkbox" id="dedupChk" checked> reuse identical</label>
+      <button id="resetCutsBtn">Reset cuts</button>
+    </div>
+    <div class="timeline"><canvas id="tl" height="150"></canvas></div>
+  </section>
+
+  <section id="fragSec" hidden>
+    <h2><span class="n">4</span> Fragments <span class="muted small" id="fragSum"></span></h2>
+    <div class="row small" style="margin-bottom:12px">
+      <label>Tempo <input type="number" id="bpmIn" value="120" min="40" max="240"> BPM</label>
+      <button id="playAllBtn">Play in order</button>
+      <button id="stopBtn">Stop</button>
+      <span class="muted">Click a fragment to hear it looped.</span>
+    </div>
+    <div class="frags" id="frags"></div>
+  </section>
+
+  <section id="sendSec" hidden>
+    <h2><span class="n">5</span> Send</h2>
+    <div class="row small">
+      <label>Into <select id="pieceSel"></select></label>
+      <label>Name <input type="text" id="nameIn" maxlength="11" size="12"></label>
+      <label>Voices <input type="number" id="voicesIn" value="16" min="1" max="16"></label>
+      <label>Slots <select id="allocSel"><option value="free">the free ones</option><option value="from">from U</option></select></label>
+      <input type="number" id="fromIn" value="1" min="1" max="128" hidden>
+      <label><input type="checkbox" id="playChk" checked> play it now</label>
+    </div>
+    <div style="margin:12px 0 6px" class="small muted" id="slotInfo"></div>
+    <div class="slots" id="slots"></div>
+    <div class="row" style="margin-top:14px">
+      <button class="primary" id="sendBtn" disabled>Send to the FM-1</button>
+      <button id="syxBtn">Download .syx</button>
+      <span class="small" id="sendMsg"></span>
+    </div>
+    <div class="bar" style="margin-top:10px"><i id="prog"></i></div>
+    <div class="log" id="log" style="margin-top:8px"></div>
+  </section>
+</main>
+
+<footer>
+  Sends over Web MIDI with SysEx (Chrome, Edge, Firefox, Opera; not Safari). Without it, download the .syx and send it
+  with any SysEx tool. The FM-1 keeps what it gets once it is stopped (like a SAVE on the FM-1).
+  <br><em>In C</em> &copy; Terry Riley (1964); the rights in the composition stay with the composer. The transcription
+  follows <a href="https://github.com/teropa/in-c">teropa/in-c</a> (ISC, &copy; Tero Parviainen), its ties joined.
+  MINIMALISM is GPL-3.0.
+</footer>
+
+<!-- Terry Riley's In C (1964): the 53 fragments, one a line, in eighth notes (tools/score_fmt.py: NOTE/DUR+VEL, r/DUR a
+     rest, g:NOTE a grace note, ~ a tie; VEL l m h). The only copy in this repository: the firmware has none; the
+     firmware's tests read it from here (tools/inc_score.py). -->
+<script type="text/plain" id="in-c-score">
+g:C4 E4/2h g:C4 E4/2h g:C4 E4/2h
+g:C4 E4/1h F4/1l E4/2m
+r/1 E4/1l F4/1m E4/1l
+r/1 E4/1l F4/1m G4/1l
+E4/1h F4/1l G4/1m r/1
+C5/8h~ C5/8h
+r/2 r/2 r/2 r/1 C4/.5h C4/.5l C4/1l r/1 r/2 r/2 r/2 r/2
+G4/12h F4/8m~ F4/8m
+B4/.5h G4/.5l r/1 r/2 r/2 r/2
+B4/.5h G4/.5l
+F4/.5h G4/.5l B4/.5m G4/.5l B4/.5m G4/.5l
+F4/1h G4/1l B4/8m C5/2h
+B4/.5h G4/1.5l G4/.5m F4/.5l G4/1m r/1.5 G4/.5h G4/6l
+C5/8h B4/8m G4/8m F#4/8m
+G4/.5h r/1.5 r/2 r/2 r/2
+G4/.5h B4/.5l C5/.5m B4/.5l
+B4/.5h C5/.5l B4/.5m C5/.5l B4/.5m r/.5
+E4/.5h F#4/.5l E4/.5m F#4/.5l E4/1.5m E4/.5l
+r/3 G5/3h
+E4/.5h F#4/.5l E4/.5m F#4/.5l G3/1.5h E4/.5l F#4/.5m E4/.5l F#4/.5m E4/.5l
+F#4/6h
+E4/3h E4/3m E4/3m E4/3m E4/3m F#4/3m G4/3m A4/3m B4/1l
+E4/1l F#4/3h F#4/3m F#4/3m F#4/3m F#4/3m G4/3m A4/3m B4/2m
+E4/1l F#4/1l G4/3h G4/3m G4/3m G4/3m G4/3m A4/3m B4/1l
+E4/1l F#4/1l G4/1l A4/3h A4/3m A4/3m A4/3m A4/3m B4/3m
+E4/1l F#4/1l G4/1l A4/1l B4/3h B4/3m B4/3m B4/3m B4/3m
+E4/.5h F#4/.5l E4/.5m F#4/.5l G4/1h E4/.5m G4/.5l F#4/.5m E4/.5l F#4/.5m E4/.5l
+E4/.5h F#4/.5l E4/.5m F#4/.5l E4/1.5h E4/.5l
+E4/6h G4/6m C5/6m
+C5/12h
+G4/.5h F4/.5l G4/.5m B4/.5l G4/.5m B4/.5l
+F4/.5h G4/.5l F4/.5m G4/.5l B4/.5h F4/.5l F4/6m G4/3m
+G4/.5h F4/.5l r/1
+G4/.5h F4/.5l
+F4/.5h G4/.5l B4/.5m G4/.5l B4/.5m G4/.5l B4/.5m G4/.5l B4/.5m G4/.5l r/1 r/2 r/2 r/2 Bb4/2h G5/6m A5/1h G5/1l G5/1m B5/1l A5/3m G5/1l E5/6m G5/1h F#5/1l F#5/6l r/2 r/2 r/1 E5/1l E5/4h F5/12m
+F4/.5h G4/.5l B4/.5m G4/.5l B4/.5m G4/.5l
+F4/.5h G4/.5l
+F4/.5h G4/.5l B4/.5m F4/.5h G4/.5l B4/.5m
+B4/.5h G4/.5l F4/.5m G4/.5l B4/.5m C5/.5l
+B4/.5h F4/.5l
+B4/.5h G4/.5l
+C5/8h B4/8h A4/8h C5/8h
+F5/.5h E5/.5l F5/.5m E5/.5l E5/1h E5/1m E5/1m F5/.5m E5/.5l
+F5/1h E5/1m E5/1m E5/1m C5/2h
+D5/2h D5/2m G4/2m
+G4/.5h D5/.5l E5/.5m D5/.5l r/1 G4/1m r/1 G4/1m r/1 G4/1m G4/.5h D5/.5l E5/.5m D5/.5l
+D5/.5h E5/.5l D5/1m
+G4/12h~ G4/8h F4/8h~ F4/2m
+F4/.5h G4/.5l Bb4/.5m G4/.5l Bb4/.5m G4/.5l
+F4/.5h G4/.5l
+F4/.5h G4/.5l Bb4/.5m F4/.5h G4/.5l Bb4/.5m
+G4/.5h Bb4/.5l
+Bb4/.5h G4/.5l
+</script>
+
+<script id="core">
+/* The logic, without the page (tests/web_test.mjs runs it in node): MIDI files in, fragments out, the FM-1's SysEx. */
+const Core = (() => {
+  const PPQN = 24, EIGHTH = 12, UEV = 32, ULEN = 8 * 4 * PPQN, NUSER = 128, PMAX = 64, NPIECE = 8;
+
+  /* ---- a Standard MIDI File: tracks of notes, the tempo and the time signature */
+  function parseMidi(buf) {
+    const d = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    let p = 0;
+    const u32 = () => (d[p++] << 24 | d[p++] << 16 | d[p++] << 8 | d[p++]) >>> 0;
+    const u16 = () => d[p++] << 8 | d[p++];
+    const vlq = () => { let v = 0, b; do { if (p >= d.length) throw new Error("the file ends in the middle of a number"); b = d[p++]; v = v * 128 + (b & 0x7f); } while (b & 0x80); return v; };
+    const str = (n) => { let s = ""; for (let i = 0; i < n; i++) s += String.fromCharCode(d[p + i]); return s; };
+    if (str(4) !== "MThd") throw new Error("not a MIDI file");
+    p += 4;
+    const hlen = u32(), hdr = p;
+    const format = u16(), ntrk = u16(), division = u16();
+    p = hdr + hlen;
+    if (division & 0x8000) throw new Error("SMPTE time in the file: only beat-based files can be chopped");
+    const tracks = [], tempos = [], timesigs = [];
+    for (let t = 0; t < ntrk && p + 8 <= d.length; t++) {
+      const id = str(4); p += 4;
+      const len = u32(), end = Math.min(p + len, d.length);
+      if (id !== "MTrk") { p = end; t--; continue; }
+      const trk = { name: "", notes: [], programs: {}, chans: new Set() };
+      const open = new Map();     // ch*128+note -> [start, vel] stack
+      let tick = 0, run = 0;
+      while (p < end) {
+        tick += vlq();
+        let st = d[p];
+        if (st & 0x80) p++; else st = run;
+        if (st === 0xff) {
+          const type = d[p++], n = vlq();
+          if (type === 0x03 && !trk.name) trk.name = new TextDecoder("latin1").decode(d.subarray(p, p + n)).trim();
+          else if (type === 0x51 && n === 3) tempos.push({ t: tick, uspq: d[p] << 16 | d[p + 1] << 8 | d[p + 2] });
+          else if (type === 0x58 && n >= 2) timesigs.push({ t: tick, num: d[p], den: 1 << d[p + 1] });
+          p += n;
+          if (type === 0x2f) break;
+          continue;
+        }
+        if (st === 0xf0 || st === 0xf7) { p += vlq(); continue; }
+        if (!(st & 0x80)) throw new Error("a running status with nothing to run (track " + (t + 1) + ")");
+        run = st;
+        const ch = st & 15, hi = st & 0xf0;
+        const a = d[p++], b = (hi === 0xc0 || hi === 0xd0) ? 0 : d[p++];
+        if (hi === 0x90 && b > 0) {
+          const k = ch * 128 + a;
+          if (!open.has(k)) open.set(k, []);
+          open.get(k).push([tick, b]);
+          trk.chans.add(ch);
+        } else if (hi === 0x80 || (hi === 0x90 && b === 0)) {
+          const s = open.get(ch * 128 + a);
+          if (s && s.length) { const [t0, v] = s.shift(); trk.notes.push({ ch, note: a, vel: v, start: t0, end: Math.max(tick, t0 + 1) }); }
+        } else if (hi === 0xc0 && !(ch in trk.programs)) trk.programs[ch] = a;
+      }
+      for (const [k, s] of open) for (const [t0, v] of s) trk.notes.push({ ch: k >> 7, note: k & 127, vel: v, start: t0, end: Math.max(tick, t0 + 1) });
+      trk.notes.sort((x, y) => x.start - y.start || y.note - x.note);
+      tracks.push(trk);
+      p = end;
+    }
+    tempos.sort((a, b) => a.t - b.t); timesigs.sort((a, b) => a.t - b.t);
+    return { format, division, tracks, tempos, timesigs };
+  }
+
+  const GM = "Acoustic Grand Piano,Bright Piano,Electric Grand,Honky-tonk,E.Piano 1,E.Piano 2,Harpsichord,Clavinet,Celesta,Glockenspiel,Music Box,Vibraphone,Marimba,Xylophone,Tubular Bells,Dulcimer,Drawbar Organ,Percussive Organ,Rock Organ,Church Organ,Reed Organ,Accordion,Harmonica,Tango Accordion,Nylon Guitar,Steel Guitar,Jazz Guitar,Clean Guitar,Muted Guitar,Overdrive Guitar,Distortion Guitar,Guitar Harmonics,Acoustic Bass,Finger Bass,Pick Bass,Fretless Bass,Slap Bass 1,Slap Bass 2,Synth Bass 1,Synth Bass 2,Violin,Viola,Cello,Contrabass,Tremolo Strings,Pizzicato,Harp,Timpani,Strings,Slow Strings,Synth Strings 1,Synth Strings 2,Choir Aahs,Voice Oohs,Synth Voice,Orchestra Hit,Trumpet,Trombone,Tuba,Muted Trumpet,French Horn,Brass Section,Synth Brass 1,Synth Brass 2,Soprano Sax,Alto Sax,Tenor Sax,Baritone Sax,Oboe,English Horn,Bassoon,Clarinet,Piccolo,Flute,Recorder,Pan Flute,Bottle,Shakuhachi,Whistle,Ocarina,Square Lead,Saw Lead,Calliope,Chiff,Charang,Voice Lead,Fifths,Bass+Lead,New Age,Warm Pad,Polysynth,Choir Pad,Bowed Pad,Metal Pad,Halo Pad,Sweep Pad,Rain,Soundtrack,Crystal,Atmosphere,Brightness,Goblins,Echoes,Sci-fi,Sitar,Banjo,Shamisen,Koto,Kalimba,Bagpipe,Fiddle,Shanai,Tinkle Bell,Agogo,Steel Drums,Woodblock,Taiko,Melodic Tom,Synth Drum,Reverse Cymbal,Fret Noise,Breath,Seashore,Bird,Telephone,Helicopter,Applause,Gunshot".split(",");
+  const NOTE = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+  const noteName = (n) => NOTE[n % 12] + (Math.floor(n / 12) - 1);
+
+  /* the voices: a track's notes on one channel each */
+  function voices(midi) {
+    const out = [];
+    midi.tracks.forEach((trk, ti) => {
+      for (const ch of [...trk.chans].sort((a, b) => a - b)) {
+        const ns = trk.notes.filter((n) => n.ch === ch);
+        if (!ns.length) continue;
+        let lo = 127, hi = 0, poly = 0;
+        const ev = [];
+        for (const n of ns) { lo = Math.min(lo, n.note); hi = Math.max(hi, n.note); ev.push([n.start, 1], [n.end, -1]); }
+        ev.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+        let c = 0; for (const [, x] of ev) { c += x; poly = Math.max(poly, c); }
+        const prog = trk.programs[ch];
+        out.push({ key: ti + ":" + ch, track: ti, ch, count: ns.length, lo, hi, poly,
+          name: trk.name || "Track " + (ti + 1),
+          instr: ch === 9 ? "Drums" : prog !== undefined ? GM[prog] : "" });
+      }
+    });
+    return out;
+  }
+
+  /* one voice's notes on the FM-1's clock (24 a quarter), on the grid, one at a time */
+  function voiceNotes(midi, key, opt = {}) {
+    const [ti, ch] = key.split(":").map(Number), grid = opt.grid || 6, tr = opt.transpose || 0;
+    const q = (t) => Math.round(t * PPQN / midi.division / grid) * grid;
+    const ns = midi.tracks[ti].notes.filter((n) => n.ch === ch).map((n) => {
+      const start = q(n.start);
+      return { note: Math.min(127, Math.max(0, n.note + tr)), vel: Math.min(127, Math.max(1, n.vel)), start, dur: Math.max(grid, q(n.end) - start) };
+    });
+    return mono(ns, opt.mono || "top");
+  }
+
+  function mono(ns, mode) {    /* one note at a time: of those starting together, one; each ends where the next begins */
+    const by = new Map();
+    for (const n of ns) {
+      const k = by.get(n.start);
+      if (!k || (mode === "top" && n.note > k.note) || (mode === "bottom" && n.note < k.note)) by.set(n.start, k && mode === "first" ? k : n);
+    }
+    const out = [...by.values()].sort((a, b) => a.start - b.start).map((n) => ({ ...n }));
+    for (let i = 0; i + 1 < out.length; i++) out[i].dur = Math.max(1, Math.min(out[i].dur, out[i + 1].start - out[i].start));
+    return out;
+  }
+
+  function barTicks(midi) {
+    const ts = midi && midi.timesigs.find((s) => s.t === 0) || (midi && midi.timesigs[0]);
+    return ts ? Math.max(6, Math.round(ts.num * 4 * PPQN / ts.den)) : 4 * PPQN;
+  }
+  function tempo(midi) { const t = midi && midi.tempos[0]; return t ? Math.round(60e6 / t.uspq) : 120; }
+  function totalTicks(notes, bar) {
+    const end = notes.reduce((m, n) => Math.max(m, n.start + n.dur), 0);
+    return Math.max(bar, Math.ceil(end / bar) * bar);
+  }
+
+  /* where to cut: every len ticks, or before each phrase after a rest of at least gap ticks */
+  function autoCuts(notes, o) {
+    const total = o.total, cuts = [];
+    if (o.mode === "rests") {
+      for (let i = 1; i < notes.length; i++) {
+        const prevEnd = notes[i - 1].start + notes[i - 1].dur;
+        if (notes[i].start - prevEnd >= o.gap) {
+          let c = Math.floor(notes[i].start / PPQN) * PPQN;          /* (on the beat before, if the rest allows) */
+          if (c < prevEnd) c = notes[i].start;
+          cuts.push(c);
+        }
+      }
+      if (notes.length && notes[0].start > 0) cuts.push(Math.floor(notes[0].start / PPQN) * PPQN);
+    } else for (let c = o.len; c < total; c += o.len) cuts.push(c);
+    return normCuts(cuts, total);
+  }
+  function normCuts(cuts, total) { return [...new Set(cuts)].filter((c) => c > 0 && c < total).sort((a, b) => a - b); }
+
+  /* the fragments between the cuts. Each keeps the notes that start in it (cut short at its end); one longer than 8
+   * bars or with more than 32 notes is cut again (those cuts come back as auto). */
+  function fragments(notes, cuts, total, o = {}) {
+    const bounds = [0, ...normCuts(cuts, total), total], auto = [], out = [];
+    for (let i = 0; i + 1 < bounds.length; i++) {
+      let a = bounds[i];
+      const b = bounds[i + 1];
+      while (a < b) {
+        let e = Math.min(b, a + ULEN);
+        const inside = notes.filter((n) => n.start >= a && n.start < e);
+        if (inside.length > UEV) { e = inside[UEV].start; }
+        if (e < b) auto.push(e);
+        const ev = notes.filter((n) => n.start >= a && n.start < e)
+          .map((n) => ({ note: n.note, vel: n.vel, start: n.start - a, dur: Math.max(1, Math.min(n.dur, e - n.start)) }));
+        out.push({ at: a, len: e - a, ev });
+        a = e;
+      }
+    }
+    let frags = o.skipEmpty === false ? out : out.filter((f) => f.ev.length);
+    if (o.mergeRepeats !== false) frags = frags.filter((f, i) => i === 0 || fragKey(f) !== fragKey(frags[i - 1]));
+    return { frags, auto };
+  }
+  const fragKey = (f) => f.len + "|" + f.ev.map((e) => [e.note, e.vel, e.start, e.dur].join(",")).join(";");
+
+  /* the plan: which slot holds which fragment, and the piece's list */
+  function plan(frags, o) {
+    const uniq = [], seen = new Map(), list = [];
+    for (const f of frags) {
+      const k = fragKey(f);
+      if (o.dedupe !== false && seen.has(k)) { list.push(seen.get(k)); continue; }
+      seen.set(k, uniq.length); list.push(uniq.length); uniq.push(f);
+    }
+    let slots;
+    if (o.alloc === "from") slots = uniq.map((_, i) => o.from - 1 + i);
+    else { const free = []; for (let s = 0; s < NUSER; s++) if (!(o.used && o.used[s])) free.push(s); slots = free.slice(0, uniq.length); }
+    const errors = [];
+    if (slots.length < uniq.length || slots.some((s) => s >= NUSER)) errors.push(`${uniq.length} fragments need ${uniq.length} slots; there are not enough ${o.alloc === "from" ? "from U" + o.from : "free ones"}`);
+    if (list.length > PMAX) errors.push(`${list.length} places: a piece takes ${PMAX}. Cut longer fragments, or turn on merge and reuse`);
+    return { uniq, slots, list: list.map((i) => slots[i]), errors };
+  }
+
+  /* ---- In C, from the score block (tools/score_fmt.py's format) */
+  const VEL = { l: 70, m: 90, h: 110 }, NAMES = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  function midiNote(s) {
+    let k = NAMES[s[0]], i = 1;
+    while (s[i] === "#" || s[i] === "b") { k += s[i] === "#" ? 1 : -1; i++; }
+    return 12 * (parseInt(s.slice(i), 10) + 1) + k;
+  }
+  function parseScoreLine(line) {
+    const ev = []; let t = 0, grace = null, tie = false;
+    for (let tok of line.trim().split(/\s+/)) {
+      if (tok.startsWith("g:")) { grace = midiNote(tok.slice(2)); continue; }
+      const tied = tok.endsWith("~"); tok = tok.replace(/~$/, "");
+      const [what, d] = tok.split("/");
+      const v = "lmh".includes(d.slice(-1)) ? d.slice(-1) : "m";
+      const dur = Math.round(parseFloat(d.replace(/[lmh]$/, "")) * EIGHTH);
+      if (what !== "r") {
+        const n = midiNote(what);
+        if (grace !== null) { ev.push([grace, VEL.l, t, 2]); ev.push([n, VEL[v], t + 2, dur - 2]); grace = null; }
+        else if (tie && ev.length && ev[ev.length - 1][0] === n) ev[ev.length - 1][3] += dur;
+        else ev.push([n, VEL[v], t, dur]);
+      }
+      tie = tied; t += dur;
+    }
+    return { len: t, ev: ev.map(([note, vel, start, dur]) => ({ note, vel, start, dur })) };
+  }
+  function scoreFragments(text) {
+    return text.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map(parseScoreLine);
+  }
+
+  /* ---- the FM-1's SysEx (firmware/src/ml_link.h): F0 7D 4D 4E cmd ... F7, 14-bit numbers lo hi */
+  const HDR = [0xf0, 0x7d, 0x4d, 0x4e];
+  const w14 = (v) => [v & 127, (v >> 7) & 127];
+  const msg = (cmd, body = []) => Uint8Array.from([...HDR, cmd, ...body, 0xf7]);
+  const encHello = () => msg(0);
+  function encPutFrag(slot, f) {
+    const ev = f.ev.slice(0, UEV), b = [...w14(slot), ...w14(Math.min(ULEN, f.len)), ev.length];
+    for (const e of ev) b.push(e.note & 127, Math.max(1, e.vel & 127), ...w14(e.start), ...w14(e.dur));
+    return msg(1, b);
+  }
+  const encGetFrag = (slot) => msg(2, w14(slot));
+  function cleanName(s) { return (s || "").toUpperCase().replace(/[^\x20-\x7e]/g, "").slice(0, 11); }
+  function encPutPiece(k, flags, voices, name, list) {
+    const nm = cleanName(name), b = [k, flags & 127, Math.min(16, Math.max(1, voices))];
+    for (let i = 0; i < 11; i++) b.push(i < nm.length ? nm.charCodeAt(i) : 0);
+    const l = list.slice(0, PMAX);
+    b.push(l.length, ...l.map((s) => s & 127));
+    return msg(3, b);
+  }
+  const encGetPiece = (k) => msg(4, [k]);
+  const encSave = () => msg(5);
+
+  function decode(m) {          /* a reply of the FM-1 (F0..F7), or null */
+    if (m.length < 6 || m[0] !== 0xf0 || m[1] !== 0x7d || m[2] !== 0x4d || m[3] !== 0x4e || m[m.length - 1] !== 0xf7) return null;
+    const cmd = m[4], b = m.subarray(5, m.length - 1), r14 = (i) => b[i] | b[i + 1] << 7;
+    const name = (i) => { let s = ""; for (let k = 0; k < 11 && b[i + k]; k++) s += String.fromCharCode(b[i + k]); return s; };
+    if (cmd === 0) {
+      const nuser = r14(1), r = { cmd, proto: b[0], nuser, npiece: b[3], uev: b[4], ulen: r14(5), ppqn: b[7], unsaved: b[8], playing: b[9], piece: b[10], used: [], pieces: [] };
+      let i = 11;
+      for (let s = 0; s < nuser; s += 7, i++) for (let k = 0; k < 7 && s + k < nuser; k++) r.used[s + k] = !!(b[i] >> k & 1);
+      for (let k = 0; k < r.npiece; k++, i += 13) r.pieces.push({ n: b[i], voices: b[i + 1], name: name(i + 2) });
+      let v = ""; while (i < b.length && b[i]) v += String.fromCharCode(b[i++]);
+      r.version = v;
+      return r;
+    }
+    if (cmd === 1) return { cmd, slot: r14(0), rc: b[2], kept: b[3] };
+    if (cmd === 2) {
+      const r = { cmd, slot: r14(0), rc: b[2] };
+      if (!r.rc) { r.len = r14(3); r.ev = []; for (let k = 0, i = 6; k < b[5]; k++, i += 6) r.ev.push({ note: b[i], vel: b[i + 1], start: r14(i + 2), dur: r14(i + 4) }); }
+      return r;
+    }
+    if (cmd === 3) return { cmd, k: b[0], rc: b[1] };
+    if (cmd === 4) {
+      const r = { cmd, k: b[0], rc: b[1] };
+      if (!r.rc) { r.voices = b[2]; r.name = name(3); const n = b[14]; r.list = [...b.subarray(15, 15 + n)]; }
+      return r;
+    }
+    if (cmd === 5) return { cmd, unsaved: b[0], playing: b[1] };
+    return { cmd };
+  }
+
+  return { PPQN, EIGHTH, UEV, ULEN, NUSER, PMAX, NPIECE, parseMidi, voices, voiceNotes, mono, barTicks, tempo, totalTicks,
+    autoCuts, normCuts, fragments, fragKey, plan, parseScoreLine, scoreFragments, noteName, cleanName,
+    encHello, encPutFrag, encGetFrag, encPutPiece, encGetPiece, encSave, decode };
+})();
+if (typeof module !== "undefined") module.exports = Core;
+</script>
+
+<script>
+/* ---- the page */
+(() => {
+  if (typeof document === "undefined") return;
+  const $ = (id) => document.getElementById(id);
+  const S = { midi: null, src: "", voice: null, notes: [], total: 0, bar: 96, cuts: [], auto: [], frags: [], inC: false,
+              dev: null, out: null, inp: null, access: null, busy: false };
+
+  /* ---- 1 the source */
+  $("fileIn").addEventListener("change", (e) => e.target.files[0] && loadFile(e.target.files[0]));
+  const drop = $("drop");
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
+  async function loadFile(f) {
+    try {
+      const midi = Core.parseMidi(new Uint8Array(await f.arrayBuffer()));
+      const vs = Core.voices(midi);
+      if (!vs.length) throw new Error("no notes in it");
+      Object.assign(S, { midi, src: f.name, inC: false, bar: Core.barTicks(midi) });
+      $("bpmIn").value = Core.tempo(midi);
+      $("nameIn").value = Core.cleanName(f.name.replace(/\.midi?$/i, ""));
+      $("srcInfo").textContent = `${f.name}: ${midi.tracks.length} track${midi.tracks.length === 1 ? "" : "s"}, ${vs.length} voice${vs.length === 1 ? "" : "s"}, ${Core.tempo(midi)} BPM, bars of ${S.bar / Core.PPQN} beats.`;
+      $("srcInfo").classList.remove("err");
+      showVoices(vs);
+      pickVoice(vs.slice().sort((a, b) => b.count - a.count)[0].key);
+    } catch (err) {
+      $("srcInfo").textContent = `${f.name}: ${err.message}`;
+      $("srcInfo").classList.add("err");
+    }
+  }
+  $("incBtn").addEventListener("click", () => {
+    const frags = Core.scoreFragments($("in-c-score").textContent).map((f, i) => ({ ...f, at: 0, label: "#" + (i + 1) }));
+    Object.assign(S, { midi: null, inC: true, src: "In C", voice: null, frags, cuts: [], auto: [] });
+    $("srcInfo").textContent = "Terry Riley, In C (1964): 53 fragments, played by its own rules on the FM-1.";
+    $("srcInfo").classList.remove("err");
+    $("nameIn").value = "IN C";
+    $("voicesIn").value = 16;
+    $("bpmIn").value = 120;
+    $("voiceSec").hidden = $("chopSec").hidden = true;
+    showFrags();
+  });
+
+  /* ---- 2 the voice */
+  function showVoices(vs) {
+    const box = $("voices");
+    box.innerHTML = "";
+    for (const v of vs) {
+      const d = document.createElement("div");
+      d.className = "voice"; d.dataset.key = v.key;
+      d.innerHTML = `<b></b><span class="muted small"></span>`;
+      d.querySelector("b").textContent = `${v.name} · ch ${v.ch + 1}`;
+      d.querySelector("span").textContent = `${v.instr ? v.instr + " · " : ""}${v.count} notes · ${Core.noteName(v.lo)}–${Core.noteName(v.hi)}${v.poly > 1 ? " · chords of " + v.poly : ""}`;
+      d.addEventListener("click", () => pickVoice(v.key));
+      box.appendChild(d);
+    }
+    $("voiceSec").hidden = false;
+  }
+  function pickVoice(key) {
+    S.voice = key;
+    for (const d of document.querySelectorAll(".voice")) d.classList.toggle("sel", d.dataset.key === key);
+    rebuild(true);
+  }
+  $("monoSel").addEventListener("change", () => rebuild(false));
+
+  /* ---- 3 the cuts */
+  const opts = () => ({ grid: +$("gridSel").value, transpose: +$("transIn").value || 0, mono: $("monoSel").value });
+  function chopLen() { const v = $("lenSel").value; return v.startsWith("bar") ? S.bar * +v.slice(3) : +v; }
+  function rebuild(resetCuts) {
+    if (!S.midi || S.voice === null) return;
+    S.notes = Core.voiceNotes(S.midi, S.voice, opts());
+    S.total = Core.totalTicks(S.notes, S.bar);
+    if (resetCuts) S.cuts = Core.autoCuts(S.notes, { mode: $("modeSel").value, len: Math.min(Core.ULEN, chopLen()), gap: +$("gapSel").value, total: S.total });
+    refrag();
+    $("chopSec").hidden = false;
+  }
+  function refrag() {
+    const r = Core.fragments(S.notes, S.cuts, S.total, { skipEmpty: $("skipChk").checked, mergeRepeats: $("mergeChk").checked });
+    S.frags = r.frags; S.auto = r.auto;
+    drawTimeline();
+    showFrags();
+  }
+  for (const id of ["modeSel", "lenSel", "gapSel"]) $(id).addEventListener("change", () => {
+    $("lenSel").hidden = $("modeSel").value !== "bars"; $("gapSel").hidden = $("modeSel").value !== "rests";
+    rebuild(true);
+  });
+  for (const id of ["gridSel", "transIn"]) $(id).addEventListener("change", () => rebuild(false));
+  for (const id of ["skipChk", "mergeChk"]) $(id).addEventListener("change", () => S.midi ? refrag() : showFrags());
+  $("dedupChk").addEventListener("change", showPlan);
+  $("resetCutsBtn").addEventListener("click", () => rebuild(true));
+
+  const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const PX = 1.25;                              /* pixels a tick */
+  function drawTimeline() {
+    const c = $("tl"), h = c.height, w = Math.max(600, Math.ceil(S.total * PX) + 2);
+    c.width = w; c.style.width = w + "px";
+    const g = c.getContext("2d");
+    g.clearRect(0, 0, w, h);
+    let lo = 127, hi = 0;
+    for (const n of S.notes) { lo = Math.min(lo, n.note); hi = Math.max(hi, n.note); }
+    if (lo > hi) { lo = 60; hi = 72; }
+    lo -= 2; hi += 2;
+    const rh = (h - 20) / (hi - lo + 1), y = (n) => 18 + (hi - n) * rh;
+    const bounds = [0, ...S.cuts, S.total];
+    for (let i = 0; i + 1 < bounds.length; i++) { g.fillStyle = css(i % 2 ? "--frag-b" : "--frag-a"); g.fillRect(bounds[i] * PX, 0, (bounds[i + 1] - bounds[i]) * PX, h); }
+    g.fillStyle = css("--line");
+    for (let t = 0; t <= S.total; t += S.bar) g.fillRect(t * PX, 0, 1, h);
+    g.fillStyle = css("--muted"); g.font = "11px system-ui";
+    for (let t = 0, b = 1; t < S.total; t += S.bar, b++) g.fillText(String(b), t * PX + 3, 12);
+    g.fillStyle = css("--note");
+    for (const n of S.notes) g.fillRect(n.start * PX, y(n.note), Math.max(2, n.dur * PX - 1), Math.max(2, rh));
+    for (const cpos of S.cuts) { g.fillStyle = css("--cut"); g.fillRect(cpos * PX - 1, 0, 2, h); }
+    g.setLineDash([3, 3]); g.strokeStyle = css("--bad");
+    for (const a of S.auto) { g.beginPath(); g.moveTo(a * PX + .5, 0); g.lineTo(a * PX + .5, h); g.stroke(); }
+  }
+  $("tl").addEventListener("click", (e) => {
+    if (!S.midi) return;
+    const r = e.target.getBoundingClientRect(), t = (e.clientX - r.left) / PX;
+    const near = S.cuts.find((c) => Math.abs(c - t) * PX < 6);
+    if (near !== undefined) S.cuts = S.cuts.filter((c) => c !== near);
+    else S.cuts = Core.normCuts([...S.cuts, Math.round(t / 6) * 6], S.total);   /* (on a 16th) */
+    refrag();
+  });
+
+  /* ---- 4 the fragments, and hearing them */
+  function showFrags() {
+    const box = $("frags");
+    box.innerHTML = "";
+    S.frags.forEach((f, i) => {
+      const d = document.createElement("div");
+      d.className = "frag" + (f.ev.length > Core.UEV ? " warn" : "");
+      const beats = f.len / Core.PPQN;
+      d.innerHTML = `<div class="t"><b></b><span class="muted"></span></div><canvas width="150" height="40"></canvas>`;
+      d.querySelector("b").textContent = f.label || "F" + (i + 1);
+      d.querySelector("span").textContent = `${f.ev.length} note${f.ev.length === 1 ? "" : "s"} · ${+beats.toFixed(2)} beat${beats === 1 ? "" : "s"}`;
+      mini(d.querySelector("canvas"), f);
+      d.addEventListener("click", () => { if (Audio.loop === f) stopAudio(); else playLoop(f, d); });
+      box.appendChild(d);
+    });
+    $("fragSec").hidden = !S.frags.length;
+    $("sendSec").hidden = !S.frags.length;
+    showPlan();
+  }
+  function mini(c, f) {
+    const g = c.getContext("2d"), w = c.width, h = c.height;
+    let lo = 127, hi = 0;
+    for (const e of f.ev) { lo = Math.min(lo, e.note); hi = Math.max(hi, e.note); }
+    if (lo > hi) return;
+    lo -= 1; hi += 1;
+    const rh = h / (hi - lo + 1);
+    g.fillStyle = css("--note");
+    for (const e of f.ev) g.fillRect(e.start / f.len * w, (hi - e.note) * rh, Math.max(2, e.dur / f.len * w - 1), Math.max(2, rh));
+  }
+
+  const Audio = { ctx: null, timer: 0, loop: null, card: null };
+  function actx() { if (!Audio.ctx) Audio.ctx = new (window.AudioContext || window.webkitAudioContext)(); return Audio.ctx; }
+  function tone(t, note, vel, secs) {           /* a cheap square, like the FM-1's own */
+    const c = actx(), o = c.createOscillator(), g = c.createGain(), f = c.createBiquadFilter();
+    o.type = "square"; o.frequency.value = 440 * Math.pow(2, (note - 69) / 12);
+    f.type = "lowpass"; f.frequency.value = 3200;
+    const v = 0.12 * vel / 127;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(v * 0.4, t + Math.max(0.02, secs * 0.6));
+    g.gain.linearRampToValueAtTime(0, t + secs);
+    o.connect(f); f.connect(g); g.connect(c.destination);
+    o.start(t); o.stop(t + secs + 0.02);
+  }
+  function schedule(list, onEnd) {              /* list: fragments, in order, each repeated */
+    const c = actx(), tick = 60 / (+$("bpmIn").value || 120) / Core.PPQN;
+    let t = c.currentTime + 0.05;
+    for (const f of list) {
+      for (const e of f.ev) tone(t + e.start * tick, e.note, e.vel, e.dur * tick * 0.9);
+      t += f.len * tick;
+    }
+    Audio.timer = setTimeout(onEnd, (t - c.currentTime) * 1000 - 30);
+  }
+  function stopAudio() {
+    clearTimeout(Audio.timer);
+    if (Audio.ctx) { Audio.ctx.close(); Audio.ctx = null; }
+    if (Audio.card) Audio.card.classList.remove("playing");
+    Audio.loop = Audio.card = null;
+  }
+  function playLoop(f, card) {
+    stopAudio();
+    Audio.loop = f; Audio.card = card; card.classList.add("playing");
+    const again = () => { if (Audio.loop === f) schedule([f, f], again); };
+    again();
+  }
+  $("playAllBtn").addEventListener("click", () => { stopAudio(); const l = []; for (const f of S.frags) l.push(f, f); schedule(l, stopAudio); });
+  $("stopBtn").addEventListener("click", stopAudio);
+
+  /* ---- 5 sending */
+  function currentPlan() {
+    return Core.plan(S.frags, { dedupe: $("dedupChk").checked, alloc: $("allocSel").value, from: Math.max(1, +$("fromIn").value || 1),
+                                used: S.dev ? S.dev.used : null });
+  }
+  function showPlan() {
+    if (!S.frags.length) return;
+    const pl = currentPlan(), box = $("slots"), mine = new Set(pl.slots);
+    $("fragSum").textContent = `${S.frags.length} in the piece, ${pl.uniq.length} different`;
+    box.innerHTML = "";
+    for (let s = 0; s < Core.NUSER; s++) {
+      const i = document.createElement("i"), used = S.dev && S.dev.used[s];
+      i.className = mine.has(s) ? (used ? "over" : "mine") : used ? "used" : "";
+      i.title = "U" + (s + 1) + (mine.has(s) ? (used ? ": replaced" : ": new") : used ? ": in use" : "");
+      box.appendChild(i);
+    }
+    const over = pl.slots.filter((s) => S.dev && S.dev.used[s]).length;
+    const info = pl.errors.length ? pl.errors.join(". ") + "."
+      : `U${pl.slots.length ? Math.min(...pl.slots) + 1 : "-"}–U${pl.slots.length ? Math.max(...pl.slots) + 1 : "-"}: ${pl.uniq.length} slot${pl.uniq.length === 1 ? "" : "s"}` +
+        (S.dev ? (over ? `, ${over} of them replaced (red)` : ", all free") : " (connect the FM-1 to see which are free)");
+    $("slotInfo").textContent = info;
+    $("slotInfo").classList.toggle("err", pl.errors.length > 0);
+    $("sendBtn").disabled = !S.out || S.busy || pl.errors.length > 0;
+    $("syxBtn").disabled = pl.errors.length > 0;
+  }
+  $("allocSel").addEventListener("change", () => { $("fromIn").hidden = $("allocSel").value !== "from"; showPlan(); });
+  $("fromIn").addEventListener("change", showPlan);
+  function pieceOptions() {
+    const sel = $("pieceSel"), k = sel.value;
+    sel.innerHTML = "";
+    for (let i = 0; i < Core.NPIECE; i++) {
+      const o = document.createElement("option"), p = S.dev && S.dev.pieces[i];
+      o.value = i;
+      o.textContent = `PIECE ${i + 1}` + (p ? (p.n ? ` · ${p.name || "unnamed"} (${p.n})` : " · empty") : "");
+      sel.appendChild(o);
+    }
+    if (k !== "") sel.value = k;
+    else if (S.dev) { const e = S.dev.pieces.findIndex((p) => !p.n); sel.value = e >= 0 ? e : 1; }
+    else sel.value = 1;
+  }
+  pieceOptions();
+
+  function frames() {
+    const pl = currentPlan(), out = [];
+    pl.uniq.forEach((f, i) => out.push(Core.encPutFrag(pl.slots[i], f)));
+    out.push(Core.encPutPiece(+$("pieceSel").value, $("playChk").checked ? 1 : 0, +$("voicesIn").value || 16, $("nameIn").value, pl.list));
+    out.push(Core.encSave());
+    return out;
+  }
+  $("syxBtn").addEventListener("click", () => {
+    const fr = frames(), n = fr.reduce((a, f) => a + f.length, 0), all = new Uint8Array(n);
+    let p = 0; for (const f of fr) { all.set(f, p); p += f.length; }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([all], { type: "application/octet-stream" }));
+    a.download = (Core.cleanName($("nameIn").value) || "piece").toLowerCase().replace(/\s+/g, "-") + ".syx";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  });
+
+  const log = (s, cls) => { const d = document.createElement("div"); d.textContent = s; if (cls) d.className = cls; $("log").prepend(d); };
+  let waiting = null;
+  function request(m, cmd) {                    /* one request, its reply (3 tries) */
+    return new Promise((resolve, reject) => {
+      let tries = 0, timer;
+      const go = () => {
+        if (++tries > 3) { waiting = null; reject(new Error("the FM-1 does not answer")); return; }
+        waiting = (r) => { if (r.cmd !== cmd) return false; clearTimeout(timer); waiting = null; resolve(r); return true; };
+        try { S.out.send(m); } catch (e) { waiting = null; reject(e); return; }
+        timer = setTimeout(go, 1500);
+      };
+      go();
+    });
+  }
+  function onMidi(e) {
+    const r = Core.decode(e.data);
+    if (r && waiting) waiting(r);
+  }
+  async function hello() {
+    const r = await request(Core.encHello(), 0);
+    S.dev = r;
+    const used = r.used.filter(Boolean).length;
+    $("devText").textContent = `${r.version} · ${used} of ${r.nuser} slots in use${r.unsaved ? " · unsaved" : ""}`;
+    $("devDot").className = "dot on";
+    pieceOptions(); showPlan();
+    return r;
+  }
+  $("sendBtn").addEventListener("click", async () => {
+    const fr = frames();
+    S.busy = true; showPlan();
+    $("sendMsg").textContent = ""; $("sendMsg").className = "small";
+    try {
+      for (let i = 0; i < fr.length; i++) {
+        const cmd = fr[i][4], r = await request(fr[i], cmd);
+        if (r.rc) throw new Error(`the FM-1 refused ${cmd === 1 ? "U" + (r.slot + 1) : "the piece"} (rc ${r.rc})`);
+        if (cmd === 1 && r.kept < fr[i][8]) log(`U${r.slot + 1}: ${fr[i][8] - r.kept} overlapping notes left out`);
+        $("prog").style.width = ((i + 1) / fr.length * 100) + "%";
+      }
+      log(`sent ${fr.length - 2} fragments and PIECE ${+$("pieceSel").value + 1}`, "okc");
+      for (let k = 0; k < 20; k++) {            /* (to flash once the FM-1 is stopped) */
+        const r = await hello();
+        if (!r.unsaved) { $("sendMsg").textContent = "Sent and saved on the FM-1."; $("sendMsg").className = "small okc"; break; }
+        $("sendMsg").textContent = r.playing ? "Sent. The FM-1 saves it when you stop it." : "Sent. Saving…";
+        await new Promise((ok) => setTimeout(ok, 600));
+      }
+    } catch (err) {
+      $("sendMsg").textContent = err.message; $("sendMsg").className = "small err";
+      log(err.message, "err");
+    }
+    S.busy = false; showPlan();
+  });
+
+  /* ---- the FM-1 */
+  function pickPorts() {
+    const outs = [...S.access.outputs.values()], sel = $("outSel");
+    sel.innerHTML = "";
+    for (const o of outs) { const x = document.createElement("option"); x.value = o.id; x.textContent = o.name; sel.appendChild(x); }
+    const guess = outs.find((o) => /fm-?1|m-?vave|smk|minimalism/i.test(o.name)) || outs[0];
+    if (guess) sel.value = guess.id;
+    sel.hidden = outs.length < 2;
+    connectTo(sel.value);
+  }
+  async function connectTo(id) {
+    if (S.inp) S.inp.onmidimessage = null;
+    S.out = S.access.outputs.get(id) || null;
+    S.inp = S.out ? [...S.access.inputs.values()].find((i) => i.name === S.out.name) || [...S.access.inputs.values()][0] : null;
+    S.dev = null;
+    if (!S.out || !S.inp) { $("devText").textContent = "No MIDI port"; $("devDot").className = "dot bad"; showPlan(); return; }
+    S.inp.onmidimessage = onMidi;
+    $("devText").textContent = "Asking " + S.out.name + "…";
+    try { await hello(); log("connected: " + S.dev.version); }
+    catch (e) { $("devText").textContent = S.out.name + ": no MINIMALISM there"; $("devDot").className = "dot bad"; }
+    showPlan();
+  }
+  $("outSel").addEventListener("change", () => connectTo($("outSel").value));
+  $("connectBtn").addEventListener("click", async () => {
+    if (!navigator.requestMIDIAccess) { $("devText").textContent = "This browser has no Web MIDI: use .syx"; $("devDot").className = "dot bad"; return; }
+    try {
+      S.access = await navigator.requestMIDIAccess({ sysex: true });
+      S.access.onstatechange = () => { if (!S.out || S.out.state !== "connected") pickPorts(); };
+      pickPorts();
+    } catch (e) { $("devText").textContent = "MIDI with SysEx was not allowed"; $("devDot").className = "dot bad"; }
+  });
+})();
+</script>
+</body>
+</html>

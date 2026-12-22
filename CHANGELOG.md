@@ -5,22 +5,37 @@ follows below its own heading.
 
 ## 0.1 – unreleased
 
-**MINIMALISM, first version** (called IN C while it was being made). Terry Riley's In C for 16 players and a pulse, on Dinghy 0.6.1.
+**MINIMALISM, first version** (called IN C while it was being made). Minimal music by the rules of Terry Riley's In C,
+for 16 players and a pulse, on Dinghy 0.6.1.
 
-- 16 players walk through the 53 fragments. Each one rests 0..max bars before #1 and plays #53 min..max bars,
-  then stops, as it does with every fragment between. The repeats (per bar,
-  scaled to the fragment's length) and the spread are set on HOME; a held player does not count for the spread.
-- 30 instruments: 26 two-operator FM sounds and 4 drum kits (a note's name picks the drum), plus the high C pulse.
-- Pieces, fragments and ensembles. In C is a protected piece with its 53 protected fragments; 64 user fragments
-  (32 notes, 8 bars), 8 user pieces (up to 64 fragments, 1-16 voices), 8 ensembles (instrument, octave, level,
-  mute, solo for each voice; the presets of before, kept). Every piece plays by In C's rules.
+- **The web app, `web/minimalism.html`:** one page, in the releases next to the packages. It sends Riley's In C, or
+  any MIDI file chopped into fragments (a track's channel; chords to one note; every beat, 1–8 bars or at the rests;
+  cuts added by a click), into the FM-1's slots and a piece, over Web MIDI SysEx while it plays, or as a .syx file.
+  The firmware's side: `ml_link.h` (`F0 7D 4D 4E`: hello, put / get a fragment, put / get a piece, save).
+- **No score in the firmware.** In C's 53 fragments live only in the web app. A new FM-1 has MINIMALISM's own DEMO
+  piece in PIECE 1. Saved pieces of the earlier builds keep their user fragments (In C's places in them are dropped);
+  the ensembles start again from the new factory ones.
+- **The sounds of a cheap 90s keyboard:** naive square, pulse and saw waves beside the FM, a sample held for 2–4
+  frames (22, 15, 11 kHz), 5–8 bits, late vibrato, a second oscillator for organs and reeds. 26 instruments (PIANO
+  ... VOICE), the kits POP, ROCK, LATIN, TOY; the 8 ensembles HOME KEYS, MALLETS, WINDS, ORGANS, STRINGS, SYNTH, TOY
+  BOX, RHYTHM. `tests/sound_tour.c` plays them all.
+- 128 fragment slots (U1–U128, In C takes 53); pieces have names (IN C shows as such).
+- 16 players walk through a piece's fragments (In C: the 53). Each one rests 0..max bars before the first and plays
+  the last min..max times, then stops, as it does with every fragment between. The repeats (as they are, whatever
+  the fragment's length) and the spread are set on HOME; a held player does not count for the spread.
+- The end of a piece (EDIT, KNOB 4): AFTER THE LAST (the players wait on the last fragment until all are
+  there, then finish), EVERY VOICE OUT, LOOP FROM THE TOP (each player starts again from the first on its own).
+- The buttons that do something on the current page glow dimly (FM-1).
+- 30 instruments: 26 that play the notes and 4 drum kits (a note's name picks the drum), plus the high C pulse.
+- Pieces, fragments and ensembles: 128 fragments (32 notes, 8 bars), 8 pieces (up to 64 fragments, 1-16 voices, a
+  name), 8 ensembles (instrument, octave, level, mute, solo for each voice). Every piece plays by In C's rules.
 - SEL: the arranger. SEQ: the fragment editor (step entry with the keys, a piano roll). SAVE: a page to save an
   ensemble, a piece or a fragment into any slot (a copy, when it is another one), and to load one.
 - SELECT picks a voice, ALGORITHM its instrument, OCT- / OCT+ its octave.
 - MIDI out: player n on channel n (kits: General MIDI drum notes), CC 7 from the mixer, CC 123 on stop. A MIDI
   clock leads; START from the top.
 - White keys: tap = next fragment, hold 2 s = HOLD. In the mixer they mute; SEL + key mutes anywhere, SEQ + key solos.
-- GLO: the mixer, GLO again = the next of its 4 pages. EDIT: pulse, auto, sync, the ISR time.
+- GLO: the mixer, GLO again = the next of its 4 pages. EDIT: pulse, auto, sync, the end, the ISR time.
 - Notes sound 90 % of their length, so long and repeated notes stay apart (also on MIDI out).
 - HOME held 5 s: HELP, a page for each page (SELECT: the next).
 - In the editor PLAY plays only that fragment, looped, while the ensemble waits in place.
