@@ -15,6 +15,7 @@ for 16 players and a pulse, on Dinghy 0.6.1.
   has a 7th page, CREDITS, from its Credits renderer. Everything else looks, sounds and lights as before, frame for
   frame on the host. One fix: ARP no longer stays lit in the editor after a play-through. The platform is still
   Dinghy's. `tests/run_tests.sh` runs Foundation's framework tests and `tests/scripts/pages.txt`.
+- The update screen (the loader's) no longer shows thefirmwarehub.com at the foot.
 - **The web app, `web/minimalism.html`:** one page, in the releases next to the packages. It sends Riley's In C, or
   any MIDI file chopped into fragments (a track's channel; chords to one note; every beat, 1–8 bars or at the rests;
   cuts added by a click), into the FM-1's slots and a piece, over Web MIDI SysEx while it plays, or as a .syx file.
