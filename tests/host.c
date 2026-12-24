@@ -122,6 +122,18 @@ static int host_save(uint8_t *a, uint32_t max, const void *p, uint32_t n, const 
     printf("%6u ms  %s %u saved (%u B)\n", fm1_ms, what, i, n);
     return 0;
 }
+/* HOST_STORE=file: the store is read from it at the start and written to it at the end (a firmware's data for the
+ * next run, another firmware's too: tests/store_test.sh) */
+static void host_store_io(int save)
+{
+    const char *path = getenv("HOST_STORE");
+    FILE *f;
+    if (!path || !(f = fopen(path, save ? "wb" : "rb"))) return;
+    if (save) { fwrite(host_set, 1, sizeof host_set, f); fwrite(host_blob, 1, sizeof host_blob, f); fwrite(host_slot, 1, sizeof host_slot, f); }
+    else if (fread(host_set, 1, sizeof host_set, f) != sizeof host_set || fread(host_blob, 1, sizeof host_blob, f) != sizeof host_blob ||
+             fread(host_slot, 1, sizeof host_slot, f) != sizeof host_slot) { fprintf(stderr, "%s: short\n", path); exit(1); }
+    fclose(f);
+}
 static int settings_load(void *p, uint32_t n) { return host_load(host_set, SECTOR_MAX, p, n); }
 static int settings_save(const void *p, uint32_t n) { return host_save(host_set, SECTOR_MAX, p, n, "settings", 0); }
 static int blob_load(uint32_t i, void *p, uint32_t n) { return i < NBLOB ? host_load(host_blob[i], SECTOR_MAX, p, n) : -1; }
@@ -376,6 +388,7 @@ static void platform_poll(void)                 /* one call = one millisecond */
     if (fm1_ms >= end_ms) {
         write_wav();
         perf_report();
+        host_store_io(1);
         exit(0);
     }
 }
@@ -386,6 +399,7 @@ int main(int argc, char **argv)
     if (argc > 2) read_script(argv[2]);
     if (argc > 3) frame_fps = (uint32_t)atoi(argv[3]);
     perf_open();
+    host_store_io(0);
     app_main();
     return 0;
 }

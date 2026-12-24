@@ -78,7 +78,8 @@ static void oq_drain(void)
 static void app_sound(uint32_t p, uint32_t note, uint32_t vel);
 #include "inc_engine.h"
 static volatile uint8_t voice_instr[16];        /* each player's instrument (main loop writes) */
-static volatile uint8_t aud_instr;              /* the editor's instrument (main loop writes) */
+static volatile uint8_t aud_instr;              /* the editor's instrument, or ARP's (main loop writes) */
+static uint8_t thru_v;                          /* ARP: the voice whose sound plays the piece through */
 static uint8_t midi_sent[16];                   /* the note each player's channel has on (a kit: its drum note) */
 static uint32_t instr_snd(uint32_t ins, uint32_t note)   /* an instrument's sound for a note (a kit: its name's drum) */
 {
@@ -150,8 +151,9 @@ static void app_audio(int32_t *out, uint32_t n)
     if (us > isr_us_max) isr_us_max = us;
 }
 
-/* ---- what survives a power-off: the settings, the 8 ensembles, the 8 pieces and their names (one sector); the 128
- * user fragments (blobs 0..7, 16 each) */
+/* ---- what survives a power-off: the settings and the 8 ensembles (the settings sector); the 8 pieces and their names
+ * (slot SL_PIECE); the 512 user fragments as inc_store holds them (slots SL_FRAG, SL_FRAG + 1: its first SLOT_MAX
+ * bytes, the rest) */
 typedef struct {
     char name[12];
     uint8_t instr[16];                          /* 0..INC_NINSTR-1 */
@@ -160,27 +162,37 @@ typedef struct {
     uint16_t mute, solo;                        /* bit p */
 } ens_t;
 #define NENS INC_NPRESET
-#define NPIECE 8u                               /* PIECE 1..8 (set.piece; set.pc[0..7]) */
-#define SET_VER 4u
+#define NPIECE 8u                               /* PIECE 1..8 (set.piece; pcs.pc[0..7]) */
+#define SET_VER 5u
 #define SET_HEAD uint8_t ver, tempo, pulse, autoadv, sync_int, ens, rep_min, rep_max, spread, piece, ending, pad2
 static struct {
     SET_HEAD;
     ens_t e[NENS];                              /* as saved */
+} set;
+static struct {
     inc_piece_t pc[NPIECE];
     char pname[NPIECE][12];                     /* the pieces' names ("" : PIECE n) */
-} set;
-/* the versions before, read once and carried over: SET_VER 3 had In C in the firmware (fragment ids 0..52 its own,
- * 53.. the 64 user slots; piece 0 was In C), SET_VER 2 had no pieces. Their ensembles named the old sounds: the
- * factory ensembles of the new ones take their place */
-typedef struct { SET_HEAD; ens_t e[NENS]; inc_piece_t pc[NPIECE]; } set3_t;
+} pcs;
+#define SL_FRAG 0u
+#define SL_PIECE 2u
+#define FR_A (sizeof inc_store < SLOT_MAX ? (uint32_t)sizeof inc_store : (uint32_t)SLOT_MAX)
+#define FR_B ((uint32_t)sizeof inc_store - FR_A)
+_Static_assert(sizeof inc_store <= 2u * SLOT_MAX && sizeof pcs <= SLOT_MAX && SL_PIECE < NSLOT, "the store: its slots");
+/* the versions before, read once and carried over: SET_VER 4 kept the pieces (64 places of the 128 slots) in the
+ * settings sector, the fragments in blobs 0..7 (16 each, room for 32 notes each); SET_VER 3 had In C in the firmware
+ * (fragment ids 0..52 its own, 53.. the 64 user slots; piece 0 was In C), SET_VER 2 had no pieces. The ensembles before
+ * SET_VER 4 named the old sounds: the factory ensembles of the new ones take their place */
+typedef struct { uint8_t voices, n, frag[64]; } piece4_t;
+typedef struct { SET_HEAD; ens_t e[NENS]; piece4_t pc[NPIECE]; char pname[NPIECE][12]; } set4_t;
+typedef struct { SET_HEAD; ens_t e[NENS]; piece4_t pc[NPIECE]; } set3_t;
 typedef struct { uint8_t instr[16]; int8_t oct[16]; uint8_t level[16]; uint16_t mute, solo; } ens2_t;
 typedef struct { SET_HEAD; ens2_t p[NENS]; } set2_t;
-static union { set3_t v3; set2_t v2; } set_old;
+static union { set4_t v4; set3_t v3; set2_t v2; } set_old;
 #define V3_NFRAG 53u                            /* (In C's fragments, in the firmware until SET_VER 3) */
+#define V4_FPB 16u                              /* (SET_VER 4: fragments a blob, blobs) */
+#define V4_NBLOB 8u
 static ens_t cur;                               /* the ensemble as it plays, with its edits */
 #define REP_MAX 64u
-#define FPB 16u                                 /* user fragments a blob */
-#define NFBLOB (INC_NUSER / FPB)
 
 static void name_set(char *d, const char *s) { uint32_t i; for (i = 0; i < 11u && s[i]; i++) d[i] = s[i]; for (; i < 12u; i++) d[i] = 0; }
 static void ens_factory(ens_t *q, uint32_t i)
@@ -197,7 +209,12 @@ static void set_defaults(void)
     set.ver = SET_VER; set.tempo = 120; set.pulse = 1; set.autoadv = 1; set.sync_int = 0; set.ens = 0;
     set.rep_min = 8; set.rep_max = 20; set.spread = 3; set.piece = 1;
     for (i = 0; i < NENS; i++) ens_factory(&set.e[i], i);
-    for (i = 0; i < NPIECE; i++) set.pc[i].voices = 16;
+}
+static void pcs_defaults(void)
+{
+    uint32_t i;
+    memset(&pcs, 0, sizeof pcs);
+    for (i = 0; i < NPIECE; i++) pcs.pc[i].voices = 16;
 }
 static void set_head_from(const set2_t *o)      /* (SET_HEAD is the same in every version) */
 {
@@ -207,6 +224,7 @@ static void set_head_from(const set2_t *o)      /* (SET_HEAD is the same in ever
 static void set_check(void)
 {
     uint32_t i, v;
+    set.ver = SET_VER;
     if (set.tempo < 40u || set.tempo > 240u) set.tempo = 120;
     set.pulse &= 1u; set.autoadv &= 1u; set.sync_int &= 1u;
     if (set.ens >= NENS) set.ens = 0;
@@ -224,55 +242,112 @@ static void set_check(void)
             if (q->level[v] > 127u) q->level[v] = 100;
         }
     }
+}
+static void pcs_check(void)
+{
+    uint32_t i, v;
     for (i = 0; i < NPIECE; i++) {
-        inc_piece_t *q = &set.pc[i];
+        inc_piece_t *q = &pcs.pc[i];
         if (q->voices < 1u || q->voices > 16u) q->voices = 16;
         if (q->n > INC_PMAX) q->n = 0;
-        for (v = 0; v < INC_PMAX; v++) if (q->frag[v] >= INC_ID_EDIT) q->frag[v] = 0;
-        set.pname[i][11] = 0;
-        for (v = 0; v < 11u; v++) if (set.pname[i][v] && (set.pname[i][v] < 0x20 || set.pname[i][v] > 0x7E)) set.pname[i][v] = '?';
+        q->pad = 0;
+        for (v = 0; v < INC_PMAX; v++) if (q->frag[v] >= INC_ID_EDIT || v >= q->n) q->frag[v] = 0;
+        pcs.pname[i][11] = 0;
+        for (v = 0; v < 11u; v++) if (pcs.pname[i][v] && (pcs.pname[i][v] < 0x20 || pcs.pname[i][v] > 0x7E)) pcs.pname[i][v] = '?';
     }
 }
 #define frag_check inc_frag_check
+_Static_assert(INC_NDEMO <= INC_NUSER && INC_NDEMO <= INC_PMAX, "the DEMO fits the slots and a piece");
 static void demo_seed(void)                     /* a new FM-1: the DEMO piece in U1.. and PIECE 1 */
 {
+    static inc_ufrag_t u;
     uint32_t f, i;
     for (f = 0; f < INC_NDEMO; f++) {
-        inc_ufrag_t *u = &inc_user[f];
-        memset(u, 0, sizeof *u);
-        u->len = INC_DEMO_LEN[f];
-        for (i = INC_DEMO_FRAG_EV[f]; i < INC_DEMO_FRAG_EV[f + 1u] && u->n < INC_UEV; i++) u->ev[u->n++] = INC_DEMO_EV[i];
-        set.pc[0].frag[f] = (uint8_t)(INC_ID_USER + f);
+        memset(&u, 0, sizeof u);
+        u.len = INC_DEMO_LEN[f];
+        for (i = INC_DEMO_FRAG_EV[f]; i < INC_DEMO_FRAG_EV[f + 1u] && u.n < INC_UEV; i++) u.ev[u.n++] = INC_DEMO_EV[i];
+        inc_uset(f, &u);
+        pcs.pc[0].frag[f] = (uint16_t)(INC_ID_USER + f);
     }
-    set.pc[0].n = INC_NDEMO; set.pc[0].voices = 16;
-    name_set(set.pname[0], INC_DEMO_NAME);
+    pcs.pc[0].n = INC_NDEMO; pcs.pc[0].voices = 16;
+    name_set(pcs.pname[0], INC_DEMO_NAME);
     set.piece = 1;
 }
-static uint32_t store_load(void)                /* -> the blobs to write (a new FM-1: the DEMO's) */
+static uint32_t frags_from_v4(void)             /* SET_VER 4's blobs into the pool (once); -> any */
 {
-    uint32_t i, v, found = 1, any = 0;
+    /* (each blob is read into the pool's far end, then put slot by slot at its front) */
+    inc_ufrag_t *old = (inc_ufrag_t *)(void *)((uint8_t *)inc_store.ev + sizeof inc_store.ev - V4_FPB * sizeof(inc_ufrag_t));
+    static inc_ufrag_t t;
+    uint32_t i, k, any = 0, room = INC_POOL - (V4_FPB * sizeof(inc_ufrag_t) + sizeof(inc_ev_t) - 1u) / sizeof(inc_ev_t);
+    for (i = 0; i < V4_NBLOB; i++) {
+        if (inc_pool_used + V4_FPB * INC_UEV > room) break;   /* (no room left to read into: the rest stays out) */
+        if (blob_load(i, old, V4_FPB * sizeof(inc_ufrag_t))) continue;
+        for (k = 0; k < V4_FPB; k++) {
+            t = old[k];
+            frag_check(&t);
+            if (t.len && !inc_uset(i * V4_FPB + k, &t)) any = 1;
+        }
+    }
+    for (i = inc_pool_used; i < INC_POOL; i++) { inc_store.ev[i].note = inc_store.ev[i].vel = 0; inc_store.ev[i].start = inc_store.ev[i].dur = 0; }
+    return any;
+}
+/* -> what to write now: 1 the settings, 2 the pieces, 4 the fragments (a new FM-1: the DEMO; an older store: carried
+ * over) */
+static uint32_t store_load(void)
+{
+    static inc_ufrag_t t, u;
+    uint32_t i, v, found = 1, have_pcs = 0, out = 0, any = 0, v4 = 0;
+    pcs_defaults();
     if (settings_load(&set, sizeof set) || set.ver != SET_VER) {
         set_defaults();
-        if (!settings_load(&set_old.v3, sizeof set_old.v3) && set_old.v3.ver == 3u) {   /* In C was in the firmware */
+        out |= 1u;
+        if (!settings_load(&set_old.v4, sizeof set_old.v4) && set_old.v4.ver == 4u) {   /* pieces in the settings */
+            set_head_from((const set2_t *)&set_old.v4);
+            set.piece = set_old.v4.piece; set.ending = set_old.v4.ending;
+            for (i = 0; i < NENS; i++) set.e[i] = set_old.v4.e[i];   /* (already the sounds of now) */
+            for (i = 0; i < NPIECE; i++) {
+                const piece4_t *o = &set_old.v4.pc[i];
+                inc_piece_t *q = &pcs.pc[i];
+                q->voices = o->voices;
+                q->n = o->n <= 64u ? o->n : 0u;
+                for (v = 0; v < q->n; v++) q->frag[v] = o->frag[v];
+                memcpy(pcs.pname[i], set_old.v4.pname[i], 12);
+            }
+            have_pcs = v4 = 1; out |= 2u;
+        } else if (!settings_load(&set_old.v3, sizeof set_old.v3) && set_old.v3.ver == 3u) {   /* In C was in the firmware */
             set_head_from((const set2_t *)&set_old.v3);
             for (i = 0; i < NPIECE; i++) {      /* the pieces keep their user fragments (ids 53.. -> 0..) */
-                inc_piece_t *o = &set_old.v3.pc[i], *q = &set.pc[i];
+                const piece4_t *o = &set_old.v3.pc[i];
+                inc_piece_t *q = &pcs.pc[i];
                 q->voices = o->voices;
-                for (v = 0; v < o->n && v < INC_PMAX; v++)
-                    if (o->frag[v] >= V3_NFRAG && o->frag[v] < V3_NFRAG + 64u) q->frag[q->n++] = (uint8_t)(o->frag[v] - V3_NFRAG);
+                for (v = 0; v < o->n && v < 64u; v++)
+                    if (o->frag[v] >= V3_NFRAG && o->frag[v] < V3_NFRAG + 64u) q->frag[q->n++] = (uint16_t)(o->frag[v] - V3_NFRAG);
             }
             set.piece = set_old.v3.piece ? set_old.v3.piece : 1u;
+            have_pcs = v4 = 1; out |= 2u;       /* (its fragments were in the same blobs) */
         } else if (!settings_load(&set_old.v2, sizeof set_old.v2) && set_old.v2.ver == 2u)
             set_head_from(&set_old.v2);         /* (before there were pieces) */
         else found = 0;
     }
+    if (!have_pcs && slot_load(SL_PIECE, &pcs, sizeof pcs)) pcs_defaults();   /* (a failed load leaves rubbish) */
     set_check();
+    pcs_check();
     cur = set.e[set.ens];
-    for (i = 0; i < NFBLOB; i++)
-        if (blob_load(i, &inc_user[i * FPB], FPB * sizeof inc_user[0])) memset(&inc_user[i * FPB], 0, FPB * sizeof inc_user[0]);
-    for (i = 0; i < INC_NUSER; i++) { frag_check(&inc_user[i]); any |= inc_user[i].len; }
-    if (!found && !any) { demo_seed(); return 1u; }   /* (blob 0 holds the DEMO; the settings follow with it) */
-    return 0;
+    if (slot_load(SL_FRAG, &inc_store, FR_A) || (FR_B && slot_load(SL_FRAG + 1u, (uint8_t *)&inc_store + FR_A, FR_B))) {
+        memset(&inc_store, 0, sizeof inc_store);
+        inc_offsets();
+        if (v4 && frags_from_v4()) out |= 4u;
+    } else inc_offsets();
+    for (i = 0; i < INC_NUSER; i++) {           /* each one checked (as if it came in now) */
+        if (!inc_store.len[i]) continue;
+        any = 1;
+        inc_uget(i, &t);
+        u = t;
+        frag_check(&t);
+        if (memcmp(&t, &u, sizeof t)) inc_uset(i, &t);
+    }
+    if (!found && !any) { demo_seed(); return 7u; }
+    return out;
 }
 
 static uint32_t silent_mask(void) { return (uint32_t)cur.mute | (cur.solo ? (uint32_t)(uint16_t)~cur.solo : 0u); }
@@ -287,7 +362,7 @@ static void apply_mix(void)                     /* the ensemble and the settings
     }
     iv_level[INC_PULSE] = set.pulse ? 20000u : 0u;
     iv_level[INC_AUD] = 26000u;
-    inc_aud_transpose = (int8_t)(aud_instr < INC_NMELODIC ? 12 * INC_SND[aud_instr].oct : 0);
+    inc_aud_transpose = (int8_t)(aud_instr < INC_NMELODIC ? 12 * (INC_SND[aud_instr].oct + (inc_through ? cur.oct[thru_v] : 0)) : 0);
     inc_silent = sil;
     inc_auto = set.autoadv;
     inc_pulse_on = set.pulse;
@@ -304,23 +379,22 @@ static int quiet(void)
 }
 
 /* ---- the pool, the pieces */
-_Static_assert(INC_NDEMO <= FPB && INC_NDEMO <= INC_PMAX, "the DEMO fits blob 0 and a piece");
-static int frag_empty(uint32_t id) { return id >= INC_ID_USER && id < INC_ID_EDIT && !inc_user[id - INC_ID_USER].len; }
+static int frag_empty(uint32_t id) { return id >= INC_ID_USER && id < INC_ID_EDIT && !inc_ulen(id - INC_ID_USER); }
 static void frag_get(uint32_t id, inc_ufrag_t *d)   /* a fragment as the editor holds it (an empty slot: a bar's rest) */
 {
     memset(d, 0, sizeof *d);
     if (id < INC_ID_EDIT) {
-        *d = inc_user[id - INC_ID_USER];
+        inc_uget(id - INC_ID_USER, d);
         if (!d->len) d->len = 4u * INC_PPQN;
     }
 }
 static uint32_t frag_first_empty(void)
 {
     uint32_t u;
-    for (u = 0; u < INC_NUSER; u++) if (!inc_user[u].len) return INC_ID_USER + u;
+    for (u = 0; u < INC_NUSER; u++) if (!inc_ulen(u)) return INC_ID_USER + u;
     return INC_ID_USER;
 }
-static uint32_t pool_step(uint32_t id, int32_t e, int skip_empty)   /* e places on in the pool (around), U1..U128 */
+static uint32_t pool_step(uint32_t id, int32_t e, int skip_empty)   /* e places on in the pool (around), U1..U512 */
 {
     int32_t i = (int32_t)id, n = e < 0 ? -e : e, d = e < 0 ? -1 : 1, guard;
     while (n--) {
@@ -333,7 +407,7 @@ static uint32_t pool_step(uint32_t id, int32_t e, int skip_empty)   /* e places 
     }
     return (uint32_t)i;
 }
-static void piece_get(uint32_t k, inc_piece_t *d) { *d = set.pc[(k >= 1u && k <= NPIECE ? k : 1u) - 1u]; }
+static void piece_get(uint32_t k, inc_piece_t *d) { *d = pcs.pc[(k >= 1u && k <= NPIECE ? k : 1u) - 1u]; }
 static void piece_changed(void) { inc_piece_ver++; }
 
 /* the editor's buffer: a note in, out, the length (the ISR may be playing it: each step leaves it whole) */
@@ -427,7 +501,7 @@ static char *put_frag(char *p, uint32_t id, int hash)   /* U12 */
 }
 static char *put_piece(char *p, uint32_t k)     /* its name, or PIECE 3 */
 {
-    if (k >= 1u && k <= NPIECE && set.pname[k - 1u][0]) return put(p, set.pname[k - 1u]);
+    if (k >= 1u && k <= NPIECE && pcs.pname[k - 1u][0]) return put(p, pcs.pname[k - 1u]);
     return put_u(put(p, "PIECE "), k);
 }
 
@@ -678,11 +752,11 @@ static void draw_save(uint32_t what, uint32_t to, uint32_t ed_src, uint32_t fed,
     } else if (what == SV_PIECE) {
         p = put_piece(a, set.piece); if (ped) put(p, "*");
         put_piece(put(b, "TO "), to);
-        st = !set.pc[to - 1u].n ? "AN EMPTY SLOT" : to == set.piece ? "INTO ITSELF" : "REPLACES IT";   /* (to: 1..8) */
+        st = !pcs.pc[to - 1u].n ? "AN EMPTY SLOT" : to == set.piece ? "INTO ITSELF" : "REPLACES IT";   /* (to: 1..8) */
     } else if (what == SV_FRAG) {
         p = put_frag(a, ed_src, 1); if (fed) put(p, "*");
         put_frag(put(b, "TO "), INC_ID_USER + to, 1);
-        st = !inc_user[to].len ? "AN EMPTY SLOT" : INC_ID_USER + to == ed_src ? "INTO ITSELF" : "REPLACES IT";
+        st = !inc_ulen(to) ? "AN EMPTY SLOT" : INC_ID_USER + to == ed_src ? "INTO ITSELF" : "REPLACES IT";
     } else if (what == LD_ENS) {
         p = put_u(put(a, "E"), set.ens + 1u); p = put(p, " "); p = put(p, cur.name); if (ened) put(p, "*");
         p = put_u(put(b, "LOAD E"), to + 1u); p = put(p, " "); put(p, set.e[to].name);
@@ -690,7 +764,7 @@ static void draw_save(uint32_t what, uint32_t to, uint32_t ed_src, uint32_t fed,
     } else if (what == LD_PIECE) {
         p = put_piece(a, set.piece); if (ped) put(p, "*");
         put_piece(put(b, "LOAD "), to);
-        st = ped ? "ITS EDITS ARE LET GO" : !set.pc[to - 1u].n ? "AN EMPTY PIECE" : "FROM THE TOP";
+        st = ped ? "ITS EDITS ARE LET GO" : !pcs.pc[to - 1u].n ? "AN EMPTY PIECE" : "FROM THE TOP";
     } else {
         p = put_frag(a, ed_src, 1); if (fed) put(p, "*");
         put_frag(put(b, "LOAD "), to, 1);
@@ -737,47 +811,48 @@ enum { PG_HOME, PG_MIX, PG_SET, PG_ED, PG_ARR, PG_SAVE, PG_HELP };
 
 static int32_t clampi(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-/* what the main loop and the web app's link share: unsaved settings / fragment blobs, the last change, the editor's
+/* what the main loop and the web app's link share: unsaved settings, pieces, fragments, the last change, the editor's
  * fragment, and a count of the link's changes (the screen draws again) */
-static uint32_t dirty, fdirty, t_change, ed_src = INC_ID_USER, ml_changes;
+static uint32_t dirty, pdirty, fdirty, t_change, ed_src = INC_ID_USER, ml_changes;
 
 /* ---- the web app's link (ml_link.h): what it puts goes where an edit saved on the FM-1 would */
 static void ml_check(inc_ufrag_t *u) { frag_check(u); }
-static void ml_apply_frag(uint32_t slot, const inc_ufrag_t *u)
+static int ml_apply_frag(uint32_t slot, const inc_ufrag_t *u)   /* 0, or -1: no room in the pool */
 {
     static inc_ufrag_t t;
     uint32_t id = INC_ID_USER + slot, clean;
     frag_get(ed_src, &t);
     clean = ed_src == id && !memcmp(&t, &inc_edit, sizeof t);   /* (the editor shows it, unedited: it follows) */
-    inc_user[slot] = *u;
+    if (inc_uset(slot, u)) return -1;
     if (clean) frag_get(id, &inc_edit);
-    fdirty |= 1u << (slot / FPB);
+    fdirty = 1;
     t_change = fm1_ms;
     ml_changes++;
+    return 0;
 }
 static void ml_apply_piece(uint32_t k, const inc_piece_t *q, const char *name, uint32_t flags)
 {
-    set.pc[k] = *q;
-    name_set(set.pname[k], name);
+    pcs.pc[k] = *q;
+    name_set(pcs.pname[k], name);
     if (flags & 1u) set.piece = (uint8_t)(k + 1u);
     if (set.piece == k + 1u) {                  /* the piece playing: the new list at once (flag 1: from the top) */
-        inc_piece = set.pc[k];
+        inc_piece = pcs.pc[k];
         piece_changed();
         if (flags & 1u) inc_reset_req++;
     }
-    dirty = 1;
+    dirty = pdirty = 1;
     t_change = fm1_ms;
     ml_changes++;
 }
 static void ml_get_piece(uint32_t k, inc_piece_t *q, char *name)
 {
-    *q = set.pc[k];
-    memcpy(name, set.pname[k], 12);
+    *q = pcs.pc[k];
+    memcpy(name, pcs.pname[k], 12);
 }
 static void ml_apply_save(void) { t_change = fm1_ms - 2001u; }   /* (the save waits for a stop, as ever) */
 static void ml_state(uint32_t *unsaved, uint32_t *playing, uint32_t *piece)
 {
-    *unsaved = dirty || fdirty;
+    *unsaved = dirty || pdirty || fdirty;
     *playing = clk_run;
     *piece = set.piece;
 }
@@ -800,8 +875,8 @@ static void app_main(void)
     static inc_ufrag_t tmp_f;
     static inc_piece_t tmp_p;
     static const uint8_t KN[4] = {ENC_KNOB1, ENC_KNOB2, ENC_KNOB3, ENC_KNOB4};
-    fdirty = store_load();
-    dirty = fdirty != 0u;                       /* (a new FM-1: the DEMO and the settings to flash, once) */
+    w = store_load();                           /* (a new FM-1: the DEMO; an older store carried over: to flash, once) */
+    dirty = w & 1u; pdirty = w >> 1 & 1u; fdirty = w >> 2 & 1u;
     clk_tempo = set.tempo;
     clock_set_sync(set.sync_int);
     iv_init();
@@ -838,7 +913,8 @@ static void app_main(void)
             for (w = 0; w < 16u; w++) midi_send(0xB0u | w, 123, 0);
         }
         was_run = run;
-        if (inc_finished && run && !inc_audition) clock_stop();   /* the last player left */
+        if (inc_finished && run && !inc_audition && !inc_through) clock_stop();   /* the last player left */
+        if (inc_through && inc_through_done) { inc_through = 0; clock_stop(); }   /* ARP: the piece played through */
 
         /* the pages: SEL and SEQ tapped (held with a key they mute / solo), GLO, EDIT, HOME, SAVE */
         b = fm1_input_edges(&rel);
@@ -919,17 +995,19 @@ static void app_main(void)
                     p = put_u(put(p, "E"), sv_to[0] + 1u);
                     dirty = 1;
                 } else if (sv_what == SV_PIECE) {
-                    if (sv_to[1] != set.piece) memcpy(set.pname[sv_to[1] - 1u], set.pname[set.piece - 1u], 12);   /* (a copy: its name too) */
-                    set.pc[sv_to[1] - 1u] = inc_piece; set.piece = (uint8_t)sv_to[1];
+                    if (sv_to[1] != set.piece) memcpy(pcs.pname[sv_to[1] - 1u], pcs.pname[set.piece - 1u], 12);   /* (a copy: its name too) */
+                    pcs.pc[sv_to[1] - 1u] = inc_piece; set.piece = (uint8_t)sv_to[1];
                     p = put_piece(p, sv_to[1]);
-                    dirty = 1;
+                    dirty = pdirty = 1;
                 } else {
                     uint32_t u = sv_to[2];
                     if (inc_edit.len < INC_EIGHTH) inc_edit.len = INC_EIGHTH;
-                    inc_user[u] = inc_edit;
-                    ed_src = INC_ID_USER + u;
-                    p = put_frag(p, ed_src, 1);
-                    fdirty |= 1u << (u / FPB);
+                    if (inc_uset(u, &inc_edit)) p = put(msg_buf, "NO ROOM: NOTES FULL");   /* (INC_POOL in all) */
+                    else {
+                        ed_src = INC_ID_USER + u;
+                        p = put_frag(p, ed_src, 1);
+                        fdirty = 1;
+                    }
                 }
                 if (run) put(p, " AT STOP");
                 msg = msg_buf; msg_t = fm1_ms; msg_n++;
@@ -955,11 +1033,23 @@ static void app_main(void)
             }
         } else if (page != PG_SAVE) {
             if (b & (1u << BTN_PLAY)) {
-                if (inc_finished) { inc_reset_req++; clock_start(); }
+                if (inc_through) { inc_through = 0; clock_stop(); }   /* (ARP playing: it stops) */
+                else if (inc_finished) { inc_reset_req++; clock_start(); }
                 else clock_toggle();
             }
-            if (b & (1u << BTN_REC)) { inc_reset_req++; if (!run) clock_start(); }
+            if (b & (1u << BTN_REC)) { inc_through = 0; inc_reset_req++; if (!run) clock_start(); }
+            if (b & (1u << BTN_ARP)) {          /* ARP: the piece through once, each fragment once (as the MIDI
+                                                 * file it was cut from), in the selected voice's sound; again: stop */
+                if (inc_through) { inc_through = 0; clock_stop(); }
+                else if (inc_piece.n) {
+                    aud_instr = cur.instr[sel]; thru_v = (uint8_t)sel;
+                    inc_through_done = 0;
+                    inc_through = 1;            /* (the ensemble waits where it is, as for the editor's PLAY) */
+                    if (!run) clock_start();
+                }
+            }
         }
+        if (page == PG_ED && inc_through) { inc_through = 0; clock_stop(); }   /* (the editor has its own PLAY) */
         if (page != PG_ED && inc_audition) { inc_audition = 0; clock_stop(); }   /* left the editor: it stops */
 
         /* OCT- / OCT+ and the other page buttons */
@@ -1013,9 +1103,9 @@ static void app_main(void)
         if ((e = fm1_enc_take(ENC_ALGORITHM)) != 0) {
             if (page == PG_ED) aud_instr = wrap_instr(aud_instr, e);
             else if (page == PG_ARR) {          /* the fragment at the place (at +: one added, after the last) */
-                if (arr_cur < inc_piece.n) inc_piece.frag[arr_cur] = (uint8_t)pool_step(inc_piece.frag[arr_cur], e, 1);
+                if (arr_cur < inc_piece.n) inc_piece.frag[arr_cur] = (uint16_t)pool_step(inc_piece.frag[arr_cur], e, 1);
                 else if (inc_piece.n < INC_PMAX) {
-                    inc_piece.frag[inc_piece.n] = (uint8_t)pool_step(inc_piece.n ? inc_piece.frag[inc_piece.n - 1u] : 0u, e, 1);
+                    inc_piece.frag[inc_piece.n] = (uint16_t)pool_step(inc_piece.n ? inc_piece.frag[inc_piece.n - 1u] : 0u, e, 1);
                     inc_piece.n++;
                 }
                 piece_changed();
@@ -1204,8 +1294,9 @@ static void app_main(void)
                                             BTN_OCT_DOWN, BTN_OCT_UP, BTN_FX, BTN_ARP};
             uint32_t fn = 1u << BTN_HOME | 1u << BTN_GLO | 1u << BTN_EDIT | 1u << BTN_SEQ | 1u << BTN_SEL | 1u << BTN_SAVE;
             if (page == PG_ED) fn |= 1u << BTN_PLAY | 1u << BTN_OCT_DOWN | 1u << BTN_OCT_UP | 1u << BTN_FX | 1u << BTN_ARP;
-            else if (page == PG_ARR) fn |= 1u << BTN_PLAY | 1u << BTN_REC | (arr_cur < inc_piece.n ? 1u << BTN_OCT_DOWN | 1u << BTN_OCT_UP : 0u);
-            else if (page != PG_SAVE && page != PG_HELP) fn |= 1u << BTN_PLAY | 1u << BTN_REC | 1u << BTN_OCT_DOWN | 1u << BTN_OCT_UP;
+            else if (page == PG_ARR) fn |= 1u << BTN_PLAY | 1u << BTN_REC | 1u << BTN_ARP | (arr_cur < inc_piece.n ? 1u << BTN_OCT_DOWN | 1u << BTN_OCT_UP : 0u);
+            else if (page != PG_SAVE && page != PG_HELP) fn |= 1u << BTN_PLAY | 1u << BTN_REC | 1u << BTN_ARP | 1u << BTN_OCT_DOWN | 1u << BTN_OCT_UP;
+            if (page != PG_ED) fm1_led_key(BTN_ARP, inc_through != 0u);
             for (w = 0; w < 12u; w++) fm1_led_key_glow(ALL[w], (int)(fn >> ALL[w] & 1u));
         }
 
@@ -1279,17 +1370,14 @@ static void app_main(void)
             if (ph_drawn == ~0u) { lcd_fill(ROLL_X, PH_Y, ROLL_W, 4, C_DARK); ph_drawn = 0; }
             if (x != ph_drawn) { draw_playhead(ph_drawn, x); ph_drawn = x; }
         } else if (page == PG_ARR) {
-            uint32_t occ = 0, row0, s;
-            uint64_t occm[1];
-            occm[0] = 0;
-            for (w = 0; w < 16u; w++) if (inc_state[w] == INC_PLAY && inc_frag[w] < 64u) occm[0] |= (uint64_t)1 << inc_frag[w];
+            uint32_t occ = 0, row0, s, q;
             row0 = arr_cur / ARR_COLS > ARR_ROWS - 2u ? arr_cur / ARR_COLS - (ARR_ROWS - 2u) : 0u;
             for (s = 0; s < ARR_COLS * ARR_ROWS; s++) {
                 uint32_t idx = row0 * ARR_COLS + s, kind = idx < inc_piece.n ? 0u : idx == inc_piece.n && idx < INC_PMAX ? 1u : 2u;
                 uint32_t id = kind == 0u ? inc_piece.frag[idx] : 0u, curs = idx == arr_cur;
                 uint32_t sig;
-                occ = kind == 0u && (occm[0] >> idx & 1u);
-                sig = id | kind << 7 | curs << 9 | occ << 10 | idx << 11;
+                for (q = 0, occ = 0; kind == 0u && q < 16u; q++) occ |= inc_state[q] == INC_PLAY && inc_frag[q] == idx;
+                sig = id | kind << 9 | curs << 11 | occ << 12 | idx << 13;
                 if (sig != arr_drawn[s]) { arr_drawn[s] = sig; draw_arr_cell(s, idx, id, kind, curs, occ); }
             }
         } else if (page == PG_SAVE) {
@@ -1301,12 +1389,15 @@ static void app_main(void)
         }
 
     drawn:
-        if ((dirty || fdirty) && !run && quiet() && fm1_ms - t_change > 2000u) {   /* 2 s after a change, stopped and
+        if ((dirty || pdirty || fdirty) && !run && quiet() && fm1_ms - t_change > 2000u) {   /* 2 s after a change, stopped and
                                                  * silent (an erase stalls the sound) */
             if (dirty) { set_check(); settings_save(&set, sizeof set); dirty = 0; }
-            for (w = 0; w < NFBLOB; w++)
-                if (fdirty >> w & 1u) blob_save(w, &inc_user[w * FPB], FPB * sizeof inc_user[0]);
-            fdirty = 0;
+            if (pdirty) { pcs_check(); slot_save(SL_PIECE, &pcs, sizeof pcs); pdirty = 0; }
+            if (fdirty) {                       /* (~0.4 s: 8 sectors) */
+                slot_save(SL_FRAG, &inc_store, FR_A);
+                if (FR_B) slot_save(SL_FRAG + 1u, (const uint8_t *)&inc_store + FR_A, FR_B);
+                fdirty = 0;
+            }
         }
     }
 }

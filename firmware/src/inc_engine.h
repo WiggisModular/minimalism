@@ -6,8 +6,9 @@
  * eighth-note pulse on high C under it all. No score is in here, nor in the firmware. No platform calls (the VIBE port
  * takes this file as it is).
  *
- * The pool of fragments, by id: 0..INC_NUSER-1 the user fragments U1..U128 (inc_user[], RAM, len 0 = an empty slot),
- * INC_ID_EDIT the editor's buffer (inc_edit). A piece: inc_piece_t, its
+ * The pool of fragments, by id: 0..INC_NUSER-1 the user fragments U1..U512 (inc_store: their lengths, len 0 = an empty
+ * slot, and their notes, all in one pool of INC_POOL, slot after slot: inc_uget / inc_uset), INC_ID_EDIT the editor's
+ * buffer (inc_edit). A piece: inc_piece_t, its
  * voices (players 1..voices play) and its list of ids; the main loop writes inc_piece, then inc_piece_ver++: the ISR
  * takes the new list at once (a player past its end goes to its last fragment). A fragment the main loop changes
  * while it plays: its notes are read as they come (memory-safe, at worst a note missed).
@@ -37,6 +38,10 @@
  *   inc_reset_req++           start the piece again (each writer its own counter: inc_reset_req, inc_reset_rt)
  *   inc_audition              0, or a fragment's id + 1: only that fragment plays, looped, as player INC_AUD (the piano
  *                             roll); the ensemble waits where it is, silent. inc_aud_transpose: its semitones
+ *   inc_through               1: the piece once, its fragments one after another, each once (as the MIDI file they
+ *                             were cut from), as player INC_AUD (inc_aud_transpose); the ensemble waits where it is,
+ *                             silent. Over: the ISR sets inc_through_done (the main loop then writes 0); inc_thru_at
+ *                             the place it plays. A stop of the transport: the next start from the first again
  * and reads what the ISR shows: inc_frag[p] (the place in the piece's list), inc_state[p] (INC_WAIT, INC_PLAY, INC_DONE), inc_note_cnt[p]
  * (counts p's notes: the LEDs), inc_adv_seen[p] (inc_adv_req - inc_adv_seen: presses still waiting), inc_finished,
  * inc_aud_pos (the audition's tick in its fragment). */
@@ -47,17 +52,26 @@
 #define INC_NP 16u
 #define INC_PULSE 16u
 #define INC_AUD 17u                             /* the audition (inc_audition) */
-#define INC_NUSER 128u                          /* user fragments (In C takes 53) */
+#define INC_NUSER 512u                          /* user fragments (In C takes 53) */
+#define INC_POOL 4096u                          /* their notes, all together */
 #define INC_UEV 32u                             /* notes in one */
 #define INC_ULEN (8u * 4u * INC_PPQN)           /* ticks, at most (8 bars) */
 #define INC_ID_USER 0u
 #define INC_ID_EDIT INC_NUSER
 #define INC_NID (INC_ID_EDIT + 1u)
-#define INC_PMAX 64u                            /* fragments in a piece */
+#define INC_PMAX 256u                           /* fragments in a piece */
 
-typedef struct { uint16_t len; uint8_t n, pad; inc_ev_t ev[INC_UEV]; } inc_ufrag_t;   /* sorted by start */
-typedef struct { uint8_t voices, n, frag[INC_PMAX]; } inc_piece_t;
-static inc_ufrag_t inc_user[INC_NUSER], inc_edit;
+typedef struct { uint16_t len; uint8_t n, pad; inc_ev_t ev[INC_UEV]; } inc_ufrag_t;   /* one, whole (the editor, the
+                                                 * link); sorted by start */
+typedef struct { uint8_t voices, pad; uint16_t n; uint16_t frag[INC_PMAX]; } inc_piece_t;
+static inc_ufrag_t inc_edit;
+/* the user fragments as the flash keeps them, as they are: the lengths, the note counts, then the notes of slot 0, of
+ * slot 1, ... (the rest of the pool 0) */
+static struct { uint16_t len[INC_NUSER]; uint8_t n[INC_NUSER]; inc_ev_t ev[INC_POOL]; } inc_store;
+static uint16_t inc_uoff[INC_NUSER];            /* where slot i's notes begin (the counts before it) */
+static uint32_t inc_pool_used;
+static volatile uint32_t inc_pool_busy;         /* 1: the main loop moves notes, the ISR reads none (a note missed) */
+#define INC_BARRIER() __asm__ volatile("" ::: "memory")
 static inc_piece_t inc_piece;                   /* the main loop writes, then inc_piece_ver++ */
 static volatile uint32_t inc_piece_ver;
 static inc_piece_t inc_pc;                      /* the ISR's copy */
@@ -79,24 +93,76 @@ static void inc_frag_check(inc_ufrag_t *u)      /* one loaded or sent: in range,
     u->n = (uint8_t)j;
     u->pad = 0;
 }
-static const inc_ufrag_t *inc_uf(uint32_t id) { return id == INC_ID_EDIT ? &inc_edit : &inc_user[id - INC_ID_USER]; }
+/* the user slots (the main loop) */
+static void inc_offsets(void)                   /* after a load: the counts checked (the pool's size), where each begins */
+{
+    uint32_t i, o = 0;
+    for (i = 0; i < INC_NUSER; i++) {
+        if (inc_store.n[i] > INC_UEV || o + inc_store.n[i] > INC_POOL || !inc_store.len[i]) inc_store.n[i] = 0;
+        if (inc_store.len[i] > INC_ULEN) inc_store.len[i] = INC_ULEN;
+        inc_uoff[i] = (uint16_t)o;
+        o += inc_store.n[i];
+    }
+    inc_pool_used = o;
+    for (i = o; i < INC_POOL; i++) { inc_store.ev[i].note = inc_store.ev[i].vel = 0; inc_store.ev[i].start = inc_store.ev[i].dur = 0; }
+}
+static uint32_t inc_ulen(uint32_t slot) { return slot < INC_NUSER ? inc_store.len[slot] : 0u; }   /* 0: empty */
+static void inc_uget(uint32_t slot, inc_ufrag_t *d)
+{
+    uint32_t i, n;
+    for (i = 0; i < sizeof *d; i++) ((uint8_t *)d)[i] = 0;
+    if (slot >= INC_NUSER) return;
+    d->len = inc_store.len[slot];
+    n = inc_store.n[slot];
+    d->n = (uint8_t)n;
+    for (i = 0; i < n; i++) d->ev[i] = inc_store.ev[inc_uoff[slot] + i];
+}
+static int inc_uset(uint32_t slot, const inc_ufrag_t *s)   /* 0, or -1: no room in the pool (nothing changed) */
+{
+    uint32_t n = s->len ? (s->n > INC_UEV ? INC_UEV : s->n) : 0u, old, off, used, i;
+    if (slot >= INC_NUSER) return -1;
+    old = inc_store.n[slot];
+    off = inc_uoff[slot];
+    used = inc_pool_used - old + n;
+    if (used > INC_POOL) return -1;
+    inc_pool_busy = 1;
+    INC_BARRIER();
+    if (n > old) for (i = inc_pool_used; i-- > off + old;) inc_store.ev[i + n - old] = inc_store.ev[i];   /* the rest on */
+    else if (n < old) {                                                                                  /* or back */
+        for (i = off + old; i < inc_pool_used; i++) inc_store.ev[i - (old - n)] = inc_store.ev[i];
+        for (i = used; i < inc_pool_used; i++) { inc_store.ev[i].note = inc_store.ev[i].vel = 0; inc_store.ev[i].start = inc_store.ev[i].dur = 0; }
+    }
+    for (i = 0; i < n; i++) inc_store.ev[off + i] = s->ev[i];
+    inc_store.n[slot] = (uint8_t)n;
+    inc_store.len[slot] = s->len > INC_ULEN ? (uint16_t)INC_ULEN : s->len;
+    for (i = slot + 1u; i < INC_NUSER; i++) inc_uoff[i] = (uint16_t)(inc_uoff[i] + n - old);
+    inc_pool_used = used;
+    INC_BARRIER();
+    inc_pool_busy = 0;
+    return 0;
+}
+
+/* any fragment by id (the ISR too) */
 static uint32_t inc_flen(uint32_t id)           /* ticks (an empty one: an eighth's rest) */
 {
     uint32_t l;
     if (id >= INC_NID) return INC_EIGHTH;
-    l = inc_uf(id)->len;
+    l = id == INC_ID_EDIT ? inc_edit.len : inc_store.len[id - INC_ID_USER];
     return l < INC_EIGHTH ? INC_EIGHTH : l > INC_ULEN ? INC_ULEN : l;
 }
 static uint32_t inc_fn(uint32_t id)             /* its notes */
 {
     uint32_t n;
     if (id >= INC_NID) return 0;
-    n = inc_uf(id)->n;
+    if (id == INC_ID_EDIT) n = inc_edit.n;
+    else if (inc_pool_busy) return 0;
+    else n = inc_store.n[id - INC_ID_USER];
     return n > INC_UEV ? INC_UEV : n;
 }
 static const inc_ev_t *inc_fev(uint32_t id)
 {
-    return inc_uf(id < INC_NID ? id : INC_ID_USER)->ev;
+    if (id == INC_ID_EDIT) return inc_edit.ev;
+    return &inc_store.ev[id < INC_NID ? inc_uoff[id - INC_ID_USER] : 0u];
 }
 static uint32_t inc_last(void) { return inc_pc.n ? inc_pc.n - 1u : 0u; }
 static uint32_t inc_id(uint32_t i) { return inc_pc.frag[i < INC_PMAX ? i : 0u]; }   /* the fragment at place i */
@@ -112,6 +178,7 @@ static volatile uint32_t inc_end = INC_END_EACH;
 static volatile uint32_t inc_audition;
 static volatile int8_t inc_aud_transpose;
 static volatile uint32_t inc_aud_pos;           /* (the ISR writes) */
+static volatile uint32_t inc_through, inc_through_done, inc_thru_at;   /* (done, at: the ISR writes) */
 /* the ISR writes */
 static volatile uint8_t inc_frag[INC_NP], inc_state[INC_NP], inc_adv_seen[INC_NP];
 static volatile uint32_t inc_note_cnt[INC_NP], inc_finished;
@@ -161,6 +228,7 @@ static uint32_t inc_gate(uint32_t dur)          /* ticks a note of dur ticks sou
 }
 
 static struct { uint32_t frag, pos, ev, active; uint16_t off_at; uint8_t sounding; } inc_aud;
+static struct { uint32_t place, pos, ev, active; } inc_thru;
 
 static void inc_ensemble_silence(void)
 {
@@ -177,6 +245,7 @@ static void inc_silence(void)                   /* the transport stopped: every 
     inc_ensemble_silence();
     inc_aud_end();
     inc_aud.active = 0;                         /* (the next audition starts its fragment from the top) */
+    inc_thru.active = 0;                        /* (and the play-through from the first) */
 }
 
 static void inc_aud_tick(uint32_t want)         /* the audition: fragment id want - 1, looped, nothing else */
@@ -200,6 +269,30 @@ static void inc_aud_tick(uint32_t want)         /* the audition: fragment id wan
     }
     inc_aud_pos = inc_aud.pos;
     inc_aud.pos++;
+}
+
+static void inc_thru_tick(void)                 /* the piece once, place after place (inc_through) */
+{
+    uint32_t id, n;
+    const inc_ev_t *ev;
+    if (inc_through_done) return;               /* (over: the main loop ends it) */
+    if (!inc_thru.active) { inc_ensemble_silence(); inc_aud_end(); inc_thru.active = 1; inc_thru.place = inc_thru.pos = inc_thru.ev = 0; }
+    if (inc_thru.place < inc_pc.n && inc_thru.pos >= inc_flen(inc_id(inc_thru.place))) { inc_thru.place++; inc_thru.pos = inc_thru.ev = 0; }
+    if (inc_thru.place >= inc_pc.n) { inc_aud_end(); inc_thru.active = 0; inc_through_done = 1; return; }
+    id = inc_id(inc_thru.place);
+    if (inc_aud.sounding && inc_thru.pos >= inc_aud.off_at) inc_aud_end();
+    ev = inc_fev(id); n = inc_fn(id);
+    while (inc_thru.ev < n && ev[inc_thru.ev].start <= inc_thru.pos) {
+        const inc_ev_t *e = &ev[inc_thru.ev++];
+        int32_t nt = (int32_t)e->note + inc_aud_transpose;
+        if (e->start != inc_thru.pos) continue;
+        inc_aud_end();
+        inc_aud.sounding = (uint8_t)(nt < 1 ? 1 : nt > 127 ? 127 : nt);
+        inc_aud.off_at = (uint16_t)(e->start + inc_gate(e->dur));
+        INC_SOUND(INC_AUD, inc_aud.sounding, e->vel);
+    }
+    inc_thru_at = inc_thru.place;
+    inc_thru.pos++;
 }
 
 static void inc_start_frag(uint32_t p, uint32_t f)   /* place f of the piece */
@@ -300,6 +393,7 @@ static void inc_tick(void)                      /* the ISR, 24 a quarter while t
         uint32_t want = inc_audition;
         if (want) { inc_aud_tick(want); return; }   /* (the ensemble waits: inc_t stands still too) */
         if (inc_aud.active) { inc_aud_end(); inc_aud.active = 0; }
+        if (!inc_through && inc_thru.active) { inc_aud_end(); inc_thru.active = 0; }
     }
     if (inc_piece_ver != inc_pc_ver) {          /* the piece changed while it plays: at once */
         uint32_t old = inc_pc.voices;
@@ -310,6 +404,7 @@ static void inc_tick(void)                      /* the ISR, 24 a quarter while t
             else if (inc_frag[p] > inc_last()) { inc_end_note(p); inc_start_frag(p, inc_last()); }
         }
     }
+    if (inc_through) { inc_thru_tick(); return; }   /* (the ensemble waits) */
     if (inc_finished) return;
     slowest = inc_slowest();
     for (p = 0; p < INC_NP; p++) {

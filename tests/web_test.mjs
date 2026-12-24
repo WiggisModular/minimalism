@@ -77,8 +77,22 @@ r = Core.fragments(rep, [96, 192, 288], 384, {});
 check(r.frags.length === 3, "repeat merged (C C E C -> C E C)", r.frags.length);
 let pl = Core.plan(r.frags, { alloc: "free", used: [true, false, true] });
 check(eq(pl.slots, [1, 3]) && eq(pl.list, [1, 3, 1]), "reused, into the free slots", pl);
-pl = Core.plan(r.frags, { alloc: "from", from: 128, dedupe: false });
-check(pl.errors.length === 1, "U128 + 2 more: too many", pl.errors);
+pl = Core.plan(r.frags, { alloc: "from", from: 512, dedupe: false });
+check(pl.errors.length === 1, "U512 + 2 more: too many", pl.errors);
+pl = Core.plan(r.frags, { alloc: "from", from: 128, dedupe: false, lim: Core.limits({ proto: 1, nuser: 128 }) });
+check(pl.errors.length === 1, "protocol 1: U128 + 2 more: too many", pl.errors);
+// a piece of 128 and of 256 places (protocol 1 took 64); 257 is too many; the pool of notes
+const many = (n, notes = 1) => Array.from({ length: n }, (_, i) => ({ at: 0, len: 24, ev: Array.from({ length: notes }, (_, k) => ({ note: 40 + Math.floor(i / 127), vel: 1 + i % 127, start: k, dur: 1 })) }));
+pl = Core.plan(many(128), {});
+check(!pl.errors.length && pl.list.length === 128 && pl.slots[127] === 127, "128 places", pl.errors);
+pl = Core.plan(many(256), {});
+check(!pl.errors.length && pl.list.length === 256, "256 places", pl.errors);
+check(Core.plan(many(257), {}).errors.length === 1, "257 places: too many");
+check(Core.plan(many(128), { lim: Core.limits({ proto: 1, nuser: 128 }) }).errors.length === 1, "protocol 1: 128 places too many");
+pl = Core.plan(many(200, 32), {});
+check(pl.notes === 6400 && pl.errors.some((e) => /4096/.test(e)), "6400 notes: more than the pool", pl.errors);
+pl = Core.plan(many(100, 32), { lim: Core.limits({ proto: 2, nuser: 512, pmax: 256, pool: 4096, poolUsed: 1000 }) });
+check(!pl.errors.length && pl.warnings.length === 1, "3200 notes, 3096 free: a warning", pl.warnings);
 
 // ---- In C: the same 53 as tools/inc_score.py reads (the tests' copy, from the same block)
 const inc = Core.scoreFragments(score);
@@ -95,7 +109,12 @@ check(frames.every((f) => f.length <= 640), "frames fit the FM-1's buffer", Math
 const f35 = frames[34];
 check(f35[4] === 1 && f35[5] === 34 && f35[6] === 0 && (f35[7] | f35[8] << 7) === 768 && f35[9] === 25 && f35.length === 10 + 25 * 6 + 1, "PUT #35", [...f35.slice(0, 12)]);
 const pc = frames[53];
-check(pc[4] === 3 && pc[5] === 1 && pc[6] === 1 && pc[7] === 16 && String.fromCharCode(...pc.slice(8, 12)) === "IN C" && pc[19] === 53, "PUT PIECE", [...pc.slice(0, 22)]);
+check(pc[4] === 3 && pc[5] === 1 && pc[6] === 1 && pc[7] === 16 && String.fromCharCode(...pc.slice(8, 12)) === "IN C" && pc[19] === 53 && pc[20] === 0 &&
+  pc[21 + 2 * 52] === 52 && pc.length === 21 + 2 * 53 + 1, "PUT PIECE (protocol 2)", [...pc.slice(0, 24)]);
+const big = Core.encPutPiece(0, 0, 4, "", Array.from({ length: 256 }, (_, i) => 511 - i));
+check(big[19] === 0 && big[20] === 2 && big[21] === 127 && big[22] === 3 && big.length <= 620, "PUT PIECE: 256 places, U512 first", big.length);
+const old = Core.encPutPiece(1, 1, 16, "In C", inc.map((_, i) => i), 1);
+check(old[19] === 53 && old[20] === 0 && old[20 + 52] === 52 && old.length === 20 + 53 + 1, "PUT PIECE (protocol 1)");
 mkdirSync("build/host", { recursive: true });
 writeFileSync("build/host/in_c.syx", Buffer.concat(frames.map((f) => Buffer.from(f))));
 
@@ -108,8 +127,34 @@ const h = Core.decode(Uint8Array.from(hello));
 check(h.nuser === 128 && h.ulen === 768 && h.unsaved === 1 && h.piece === 2 && h.used[0] && h.used[8] && h.used[127] && !h.used[1] && h.used.length === 128, "HELLO decoded", h);
 check(h.pieces[1].name === "IN C" && h.pieces[1].n === 53 && h.pieces[0].n === 0 && h.version === "MINIMALISM 0.1", "HELLO pieces", h.pieces[1], h.version);
 const gf = Core.decode(Uint8Array.from([0xf0, 0x7d, 0x4d, 0x4e, 2, 5, 0, 0, 96, 0, 1, 60, 100, 12, 0, 0, 1, 0xf7]));
+// protocol 2: 512 slots, the pool, places a piece, the pieces' counts 14-bit
+{
+  const used2 = new Array(512).fill(0); used2[0] = used2[300] = used2[511] = 1;
+  const bm2 = []; for (let s = 0; s < 512; s += 7) { let b = 0; for (let k = 0; k < 7 && s + k < 512; k++) b |= used2[s + k] << k; bm2.push(b); }
+  const h2 = [0xf0, 0x7d, 0x4d, 0x4e, 0, 2, 0, 4, 8, 32, 0, 6, 24, 0, 1, 3, 0, 32, 200, 1, 0, 2, ...bm2];
+  for (let k = 0; k < 8; k++) h2.push(...(k === 2 ? [72, 1] : [0, 0]), 16, ...new Array(11).fill(0));
+  h2.push(...[..."MINIMALISM 0.2"].map((c) => c.charCodeAt(0)), 0, 0xf7);
+  const d = Core.decode(Uint8Array.from(h2)), L = Core.limits(d);
+  check(d.proto === 2 && d.nuser === 512 && d.pool === 4096 && d.poolUsed === 200 && d.pmax === 256 && d.used[300] && d.used[511] && !d.used[1] && d.used.length === 512, "HELLO 2 decoded", d);
+  check(d.pieces[2].n === 200 && d.pieces[2].voices === 16 && d.version === "MINIMALISM 0.2" && L.nuser === 512 && L.pmax === 256 && L.poolUsed === 200, "HELLO 2: pieces, limits", d.pieces[2], d.version, L);
+  check(Core.limits(h).proto === 1 && Core.limits(h).pmax === 64 && Core.limits(h).nuser === 128, "HELLO 1: limits", Core.limits(h));
+  const gp = Core.decode(Uint8Array.from([0xf0, 0x7d, 0x4d, 0x4e, 4, 2, 0, 16, 65, 0,0,0,0,0,0,0,0,0,0, 2, 0, 0x7f, 3, 5, 0, 0xf7]));
+  check(eq(gp.list, [511, 5]) && gp.voices === 16 && gp.name === "A", "GET PIECE 2 decoded", gp);
+  const gp1 = Core.decode(Uint8Array.from([0xf0, 0x7d, 0x4d, 0x4e, 4, 2, 0, 16, 65, 0,0,0,0,0,0,0,0,0,0, 2, 9, 5, 0xf7]), 1);
+  check(eq(gp1.list, [9, 5]), "GET PIECE 1 decoded", gp1);
+}
 check(gf.slot === 5 && gf.len === 96 && eq(gf.ev, [{ note: 60, vel: 100, start: 12, dur: 128 }]), "GET FRAGMENT decoded", gf);
 check(Core.decode(Uint8Array.from([0xf0, 0x7d, 0x4f, 0x42, 0, 0xf7])) === null, "another firmware's reply: not ours");
+// the preview: 100 BPM in the test file; a change to 50 BPM after 2 quarters
+{
+  const m = Core.tempoMap(midi);
+  check(Math.abs(m.sec(480) - 0.6) < 1e-9 && Math.abs(m.tick(1.2) - 960) < 1e-6, "tempo map, 100 BPM", m.sec(480), m.tick(1.2));
+  const m2 = Core.tempoMap({ division: 480, tempos: [{ t: 0, uspq: 500000 }, { t: 960, uspq: 1200000 }] });
+  check(Math.abs(m2.sec(960) - 1) < 1e-9 && Math.abs(m2.sec(1440) - 2.2) < 1e-9 && Math.abs(m2.tick(2.2) - 1440) < 1e-6, "tempo map, a change", m2.sec(1440));
+  const pv = Core.previewEvents(midi), pm = Core.previewEvents(midi, { key: "1:9" });
+  check(pv.ev.length === 10 && pv.ev.every((e, i) => !i || e.t >= pv.ev[i - 1].t) && Math.abs(pv.len - 4.2) < 1e-9, "preview: the whole file", pv.ev.length, pv.len);
+  check(pm.ev.length === 1 && pm.ev[0].drum && pm.ev[0].note === 36, "preview: the drums", pm.ev);
+}
 check(Core.cleanName("in c, nr. 2 é") === "IN C, NR. 2", "names", Core.cleanName("in c, nr. 2 é"));
 
 console.log(fails ? `web_test: ${fails} FAILED` : "web_test: all passed (build/host/in_c.syx: " + frames.length + " frames)");

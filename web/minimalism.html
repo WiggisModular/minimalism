@@ -45,6 +45,11 @@ label { display: inline-flex; gap: 6px; align-items: center; }
 .voice b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .timeline { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--roll); }
 .timeline canvas { display: block; cursor: crosshair; }
+.tlwrap { position: relative; width: fit-content; }
+.head { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: var(--ink); opacity: .7; pointer-events: none; display: none; }
+.player { margin-top: 12px; }
+.player input[type=range] { flex: 1; min-width: 160px; accent-color: var(--acc); }
+.player .time { font-variant-numeric: tabular-nums; }
 .frags { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 .frag { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px 8px; cursor: pointer; min-width: 0; }
 .frag.playing { border-color: var(--acc); }
@@ -91,6 +96,15 @@ footer a { color: inherit; }
       </div>
       <p class="muted small" id="srcInfo" style="margin:10px 0 0">Nothing loaded.</p>
     </div>
+    <div class="row small player" id="player" hidden>
+      <button id="prevBtn">▶ Preview</button>
+      <select id="prevSel" title="what the preview plays">
+        <option value="all">the whole file</option><option value="voice">the chosen voice</option>
+        <option value="chop">the chosen voice as the FM-1 plays it</option>
+      </select>
+      <input type="range" id="prevPos" min="0" max="0" step="0.1" value="0" title="where">
+      <span class="muted time" id="prevTime">0:00 / 0:00</span>
+    </div>
   </section>
 
   <section id="voiceSec" hidden>
@@ -126,7 +140,7 @@ footer a { color: inherit; }
       <label><input type="checkbox" id="dedupChk" checked> reuse identical</label>
       <button id="resetCutsBtn">Reset cuts</button>
     </div>
-    <div class="timeline"><canvas id="tl" height="150"></canvas></div>
+    <div class="timeline" id="tlBox"><div class="tlwrap"><canvas id="tl" height="150"></canvas><i class="head" id="head"></i></div></div>
   </section>
 
   <section id="fragSec" hidden>
@@ -147,7 +161,7 @@ footer a { color: inherit; }
       <label>Name <input type="text" id="nameIn" maxlength="11" size="12"></label>
       <label>Voices <input type="number" id="voicesIn" value="16" min="1" max="16"></label>
       <label>Slots <select id="allocSel"><option value="free">the free ones</option><option value="from">from U</option></select></label>
-      <input type="number" id="fromIn" value="1" min="1" max="128" hidden>
+      <input type="number" id="fromIn" value="1" min="1" max="512" hidden>
       <label><input type="checkbox" id="playChk" checked> play it now</label>
     </div>
     <div style="margin:12px 0 6px" class="small muted" id="slotInfo"></div>
@@ -232,7 +246,16 @@ Bb4/.5h G4/.5l
 <script id="core">
 /* The logic, without the page (tests/web_test.mjs runs it in node): MIDI files in, fragments out, the FM-1's SysEx. */
 const Core = (() => {
-  const PPQN = 24, EIGHTH = 12, UEV = 32, ULEN = 8 * 4 * PPQN, NUSER = 128, PMAX = 64, NPIECE = 8;
+  const PPQN = 24, EIGHTH = 12, UEV = 32, ULEN = 8 * 4 * PPQN, NPIECE = 8;
+  /* what the FM-1 takes: its HELLO says (limits(hello)); with none, the firmware's own (firmware/src/inc_engine.h:
+   * INC_NUSER, INC_PMAX, INC_POOL; ml_link.h: ML_PROTO). Protocol 1 (MINIMALISM 0.1) had 128 slots, 64 places, one
+   * byte a place and no pool. */
+  const NUSER = 512, PMAX = 256, POOL = 4096, PROTO = 2;
+  function limits(h) {
+    if (!h) return { proto: PROTO, nuser: NUSER, pmax: PMAX, pool: POOL, poolUsed: 0 };
+    if (h.proto < 2) return { proto: 1, nuser: Math.min(128, h.nuser), pmax: 64, pool: Infinity, poolUsed: 0 };
+    return { proto: h.proto, nuser: h.nuser, pmax: h.pmax, pool: h.pool, poolUsed: h.poolUsed };
+  }
 
   /* ---- a Standard MIDI File: tracks of notes, the tempo and the time signature */
   function parseMidi(buf) {
@@ -345,6 +368,33 @@ const Core = (() => {
     return ts ? Math.max(6, Math.round(ts.num * 4 * PPQN / ts.den)) : 4 * PPQN;
   }
   function tempo(midi) { const t = midi && midi.tempos[0]; return t ? Math.round(60e6 / t.uspq) : 120; }
+
+  /* ---- the preview: the file's ticks to seconds and back, by its tempo changes */
+  function tempoMap(midi) {
+    const seg = [{ t: 0, s: 0, k: 0.5 / midi.division }];          /* (120 BPM until the first change) */
+    for (const c of midi.tempos) {
+      const l = seg[seg.length - 1], s = l.s + (c.t - l.t) * l.k, k = c.uspq / 1e6 / midi.division;
+      if (c.t === l.t) { l.k = k; continue; }
+      seg.push({ t: c.t, s, k });
+    }
+    const find = (x, f) => { let lo = 0, hi = seg.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (seg[m][f] <= x) lo = m; else hi = m - 1; } return seg[lo]; };
+    return {
+      sec: (t) => { const g = find(t, "t"); return g.s + (t - g.t) * g.k; },
+      tick: (s) => { const g = find(s, "s"); return g.t + (s - g.s) / g.k; },
+    };
+  }
+  /* what the preview plays, in seconds: the whole file, or one voice (o.key) */
+  function previewEvents(midi, o = {}) {
+    const m = tempoMap(midi), out = [];
+    midi.tracks.forEach((trk, ti) => {
+      for (const n of trk.notes) if (!o.key || o.key === ti + ":" + n.ch) {
+        const t = m.sec(n.start);
+        out.push({ t, d: Math.max(0.02, m.sec(n.end) - t), note: n.note, vel: n.vel, drum: n.ch === 9 });
+      }
+    });
+    out.sort((a, b) => a.t - b.t);
+    return { ev: out, len: out.reduce((a, e) => Math.max(a, e.t + e.d), 0), map: m };
+  }
   function totalTicks(notes, bar) {
     const end = notes.reduce((m, n) => Math.max(m, n.start + n.dur), 0);
     return Math.max(bar, Math.ceil(end / bar) * bar);
@@ -392,8 +442,9 @@ const Core = (() => {
   }
   const fragKey = (f) => f.len + "|" + f.ev.map((e) => [e.note, e.vel, e.start, e.dur].join(",")).join(";");
 
-  /* the plan: which slot holds which fragment, and the piece's list */
+  /* the plan: which slot holds which fragment, and the piece's list. o.lim: limits() (the FM-1's, or the defaults) */
   function plan(frags, o) {
+    const lim = o.lim || limits(null);
     const uniq = [], seen = new Map(), list = [];
     for (const f of frags) {
       const k = fragKey(f);
@@ -402,11 +453,15 @@ const Core = (() => {
     }
     let slots;
     if (o.alloc === "from") slots = uniq.map((_, i) => o.from - 1 + i);
-    else { const free = []; for (let s = 0; s < NUSER; s++) if (!(o.used && o.used[s])) free.push(s); slots = free.slice(0, uniq.length); }
+    else { const free = []; for (let s = 0; s < lim.nuser; s++) if (!(o.used && o.used[s])) free.push(s); slots = free.slice(0, uniq.length); }
     const errors = [];
-    if (slots.length < uniq.length || slots.some((s) => s >= NUSER)) errors.push(`${uniq.length} fragments need ${uniq.length} slots; there are not enough ${o.alloc === "from" ? "from U" + o.from : "free ones"}`);
-    if (list.length > PMAX) errors.push(`${list.length} places: a piece takes ${PMAX}. Cut longer fragments, or turn on merge and reuse`);
-    return { uniq, slots, list: list.map((i) => slots[i]), errors };
+    if (slots.length < uniq.length || slots.some((s) => s >= lim.nuser)) errors.push(`${uniq.length} fragments need ${uniq.length} slots; there are not enough ${o.alloc === "from" ? "from U" + o.from : "free ones"}`);
+    if (list.length > lim.pmax) errors.push(`${list.length} places: a piece takes ${lim.pmax}. Cut longer fragments, or turn on merge and reuse`);
+    /* the notes of all the slots share one pool: those replaced give theirs back, which the HELLO does not say */
+    const notes = uniq.reduce((a, f) => a + Math.min(UEV, f.ev.length), 0), free = lim.pool - lim.poolUsed, warnings = [];
+    if (notes > lim.pool) errors.push(`${notes} notes: the FM-1 holds ${lim.pool} in all its slots`);
+    else if (notes > free) warnings.push(`${notes} notes, ${free} free on the FM-1: it takes them only if the slots replaced give back enough`);
+    return { uniq, slots, list: list.map((i) => slots[i]), notes, errors, warnings };
   }
 
   /* ---- In C, from the score block (tools/score_fmt.py's format) */
@@ -450,25 +505,32 @@ const Core = (() => {
   }
   const encGetFrag = (slot) => msg(2, w14(slot));
   function cleanName(s) { return (s || "").toUpperCase().replace(/[^\x20-\x7e]/g, "").slice(0, 11); }
-  function encPutPiece(k, flags, voices, name, list) {
+  function encPutPiece(k, flags, voices, name, list, proto = PROTO) {   /* protocol 2: the count and each slot 14-bit */
     const nm = cleanName(name), b = [k, flags & 127, Math.min(16, Math.max(1, voices))];
     for (let i = 0; i < 11; i++) b.push(i < nm.length ? nm.charCodeAt(i) : 0);
-    const l = list.slice(0, PMAX);
-    b.push(l.length, ...l.map((s) => s & 127));
+    if (proto < 2) { const l = list.slice(0, 64); b.push(l.length, ...l.map((s) => s & 127)); }
+    else { const l = list.slice(0, PMAX); b.push(...w14(l.length)); for (const s of l) b.push(...w14(s)); }
     return msg(3, b);
   }
   const encGetPiece = (k) => msg(4, [k]);
   const encSave = () => msg(5);
 
-  function decode(m) {          /* a reply of the FM-1 (F0..F7), or null */
+  function decode(m, proto = PROTO) {   /* a reply of the FM-1 (F0..F7), or null; proto: its HELLO's (GET PIECE) */
     if (m.length < 6 || m[0] !== 0xf0 || m[1] !== 0x7d || m[2] !== 0x4d || m[3] !== 0x4e || m[m.length - 1] !== 0xf7) return null;
     const cmd = m[4], b = m.subarray(5, m.length - 1), r14 = (i) => b[i] | b[i + 1] << 7;
     const name = (i) => { let s = ""; for (let k = 0; k < 11 && b[i + k]; k++) s += String.fromCharCode(b[i + k]); return s; };
     if (cmd === 0) {
       const nuser = r14(1), r = { cmd, proto: b[0], nuser, npiece: b[3], uev: b[4], ulen: r14(5), ppqn: b[7], unsaved: b[8], playing: b[9], piece: b[10], used: [], pieces: [] };
       let i = 11;
+      const two = r.proto >= 2;
+      if (two) { r.pool = r14(11); r.poolUsed = r14(13); r.pmax = r14(15); i = 17; } else r.pmax = 64;
       for (let s = 0; s < nuser; s += 7, i++) for (let k = 0; k < 7 && s + k < nuser; k++) r.used[s + k] = !!(b[i] >> k & 1);
-      for (let k = 0; k < r.npiece; k++, i += 13) r.pieces.push({ n: b[i], voices: b[i + 1], name: name(i + 2) });
+      for (let k = 0; k < r.npiece; k++) {
+        const n = two ? r14(i) : b[i];
+        i += two ? 2 : 1;
+        r.pieces.push({ n, voices: b[i], name: name(i + 1) });
+        i += 12;
+      }
       let v = ""; while (i < b.length && b[i]) v += String.fromCharCode(b[i++]);
       r.version = v;
       return r;
@@ -482,14 +544,18 @@ const Core = (() => {
     if (cmd === 3) return { cmd, k: b[0], rc: b[1] };
     if (cmd === 4) {
       const r = { cmd, k: b[0], rc: b[1] };
-      if (!r.rc) { r.voices = b[2]; r.name = name(3); const n = b[14]; r.list = [...b.subarray(15, 15 + n)]; }
+      if (!r.rc) {
+        r.voices = b[2]; r.name = name(3);
+        if (proto < 2) r.list = [...b.subarray(15, 15 + b[14])];
+        else { r.list = []; for (let k = 0, n = r14(14); k < n; k++) r.list.push(r14(16 + 2 * k)); }
+      }
       return r;
     }
     if (cmd === 5) return { cmd, unsaved: b[0], playing: b[1] };
     return { cmd };
   }
 
-  return { PPQN, EIGHTH, UEV, ULEN, NUSER, PMAX, NPIECE, parseMidi, voices, voiceNotes, mono, barTicks, tempo, totalTicks,
+  return { PPQN, EIGHTH, UEV, ULEN, NUSER, PMAX, POOL, PROTO, NPIECE, limits, tempoMap, previewEvents, parseMidi, voices, voiceNotes, mono, barTicks, tempo, totalTicks,
     autoCuts, normCuts, fragments, fragKey, plan, parseScoreLine, scoreFragments, noteName, cleanName,
     encHello, encPutFrag, encGetFrag, encPutPiece, encGetPiece, encSave, decode };
 })();
@@ -520,6 +586,7 @@ if (typeof module !== "undefined") module.exports = Core;
       $("nameIn").value = Core.cleanName(f.name.replace(/\.midi?$/i, ""));
       $("srcInfo").textContent = `${f.name}: ${midi.tracks.length} track${midi.tracks.length === 1 ? "" : "s"}, ${vs.length} voice${vs.length === 1 ? "" : "s"}, ${Core.tempo(midi)} BPM, bars of ${S.bar / Core.PPQN} beats.`;
       $("srcInfo").classList.remove("err");
+      stopAudio(); Prev.at = 0; $("player").hidden = false;
       showVoices(vs);
       pickVoice(vs.slice().sort((a, b) => b.count - a.count)[0].key);
     } catch (err) {
@@ -529,6 +596,7 @@ if (typeof module !== "undefined") module.exports = Core;
   }
   $("incBtn").addEventListener("click", () => {
     const frags = Core.scoreFragments($("in-c-score").textContent).map((f, i) => ({ ...f, at: 0, label: "#" + (i + 1) }));
+    stopAudio(); $("player").hidden = true;
     Object.assign(S, { midi: null, inC: true, src: "In C", voice: null, frags, cuts: [], auto: [] });
     $("srcInfo").textContent = "Terry Riley, In C (1964): 53 fragments, played by its own rules on the FM-1.";
     $("srcInfo").classList.remove("err");
@@ -577,6 +645,8 @@ if (typeof module !== "undefined") module.exports = Core;
     S.frags = r.frags; S.auto = r.auto;
     drawTimeline();
     showFrags();
+    Prev.card = -1;
+    if ($("prevSel").value !== "all") prevRefresh(); else if (!Prev.on) prevShow(Prev.at);
   }
   for (const id of ["modeSel", "lenSel", "gapSel"]) $(id).addEventListener("change", () => {
     $("lenSel").hidden = $("modeSel").value !== "bars"; $("gapSel").hidden = $("modeSel").value !== "rests";
@@ -650,8 +720,17 @@ if (typeof module !== "undefined") module.exports = Core;
     for (const e of f.ev) g.fillRect(e.start / f.len * w, (hi - e.note) * rh, Math.max(2, e.dur / f.len * w - 1), Math.max(2, rh));
   }
 
-  const Audio = { ctx: null, timer: 0, loop: null, card: null };
-  function actx() { if (!Audio.ctx) Audio.ctx = new (window.AudioContext || window.webkitAudioContext)(); return Audio.ctx; }
+  const Audio = { ctx: null, out: null, noise: null, timer: 0, loop: null, card: null };
+  function actx() {
+    if (!Audio.ctx) {
+      const c = Audio.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      Audio.out = c.createDynamicsCompressor();  /* (a whole file at once: many notes together) */
+      Audio.out.connect(c.destination);
+      Audio.noise = c.createBuffer(1, c.sampleRate / 2, c.sampleRate);
+      const d = Audio.noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    return Audio.ctx;
+  }
   function tone(t, note, vel, secs) {           /* a cheap square, like the FM-1's own */
     const c = actx(), o = c.createOscillator(), g = c.createGain(), f = c.createBiquadFilter();
     o.type = "square"; o.frequency.value = 440 * Math.pow(2, (note - 69) / 12);
@@ -660,8 +739,25 @@ if (typeof module !== "undefined") module.exports = Core;
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + 0.005);
     g.gain.exponentialRampToValueAtTime(v * 0.4, t + Math.max(0.02, secs * 0.6));
     g.gain.linearRampToValueAtTime(0, t + secs);
-    o.connect(f); f.connect(g); g.connect(c.destination);
+    o.connect(f); f.connect(g); g.connect(Audio.out);
     o.start(t); o.stop(t + secs + 0.02);
+  }
+  function drum(t, note, vel) {                 /* channel 10: a kick, a snare, the rest noise */
+    const c = actx(), g = c.createGain(), v = 0.25 * vel / 127;
+    g.connect(Audio.out);
+    if (note === 35 || note === 36) {
+      const o = c.createOscillator();
+      o.frequency.setValueAtTime(130, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
+      g.gain.setValueAtTime(v * 2, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+      o.connect(g); o.start(t); o.stop(t + 0.2);
+      return;
+    }
+    const n = c.createBufferSource(), f = c.createBiquadFilter(), snare = note === 38 || note === 40;
+    const len = snare ? 0.14 : note === 46 || note === 49 || note === 57 ? 0.35 : 0.05;
+    f.type = snare ? "bandpass" : "highpass"; f.frequency.value = snare ? 1800 : note < 48 && note !== 42 && note !== 44 && note !== 46 ? 900 : 7000;
+    n.buffer = Audio.noise;
+    g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.001, t + len);
+    n.connect(f); f.connect(g); n.start(t); n.stop(t + len + 0.02);
   }
   function schedule(list, onEnd) {              /* list: fragments, in order, each repeated */
     const c = actx(), tick = 60 / (+$("bpmIn").value || 120) / Core.PPQN;
@@ -674,6 +770,7 @@ if (typeof module !== "undefined") module.exports = Core;
   }
   function stopAudio() {
     clearTimeout(Audio.timer);
+    prevHalt();
     if (Audio.ctx) { Audio.ctx.close(); Audio.ctx = null; }
     if (Audio.card) Audio.card.classList.remove("playing");
     Audio.loop = Audio.card = null;
@@ -687,17 +784,97 @@ if (typeof module !== "undefined") module.exports = Core;
   $("playAllBtn").addEventListener("click", () => { stopAudio(); const l = []; for (const f of S.frags) l.push(f, f); schedule(l, stopAudio); });
   $("stopBtn").addEventListener("click", stopAudio);
 
+  /* ---- the preview of the MIDI file: all of it, a voice, or a voice as chopped; a playhead on the timeline */
+  const Prev = { on: false, ev: [], len: 0, toTick: (s) => 0, i: 0, t0: 0, at: 0, timer: 0, raf: 0, card: -1 };
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  function prevBuild() {
+    const mode = $("prevSel").value;
+    if (mode === "chop" && S.notes.length) {    /* (at the tempo the FM-1 gets: section 4's) */
+      const k = 60 / (+$("bpmIn").value || 120) / Core.PPQN;
+      Prev.ev = S.notes.map((n) => ({ t: n.start * k, d: Math.max(0.02, n.dur * k * 0.9), note: n.note, vel: n.vel, drum: false }));
+      Prev.len = S.total * k; Prev.toTick = (s) => s / k;
+    } else {
+      const p = Core.previewEvents(S.midi, mode === "all" ? {} : { key: S.voice });
+      Prev.ev = p.ev; Prev.len = p.len; Prev.toTick = (s) => p.map.tick(s) * Core.PPQN / S.midi.division;
+    }
+    $("prevPos").max = Prev.len.toFixed(1);
+  }
+  function prevShow(s) {
+    $("prevTime").textContent = `${clock(s)} / ${clock(Prev.len)}`;
+    $("prevPos").value = s;
+    const head = $("head"), box = $("tlBox"), x = Prev.toTick(s) * PX;
+    head.style.display = S.midi && (Prev.on || s > 0) && !$("chopSec").hidden ? "block" : "none";
+    head.style.left = x + "px";
+    if (Prev.on && (x < box.scrollLeft || x > box.scrollLeft + box.clientWidth - 40)) box.scrollLeft = Math.max(0, x - 40);
+    let k = -1;                                 /* (the fragment the playhead is in) */
+    if (Prev.on && S.midi) { const t = Prev.toTick(s); k = S.frags.findIndex((f) => t >= f.at && t < f.at + f.len); }
+    if (k !== Prev.card) {
+      const cards = $("frags").children;
+      if (cards[Prev.card]) cards[Prev.card].classList.remove("playing");
+      if (cards[k]) cards[k].classList.add("playing");
+      Prev.card = k;
+    }
+  }
+  function prevPump() {
+    const c = Audio.ctx;
+    if (!c) return;
+    const until = c.currentTime + 0.25 - Prev.t0;
+    while (Prev.i < Prev.ev.length && Prev.ev[Prev.i].t < until) {
+      const e = Prev.ev[Prev.i++], t = Prev.t0 + e.t;
+      if (t < c.currentTime) continue;
+      if (e.drum) drum(t, e.note, e.vel); else tone(t, e.note, e.vel, e.d);
+    }
+    if (c.currentTime - Prev.t0 > Prev.len + 0.1) { stopAudio(); Prev.at = 0; prevShow(0); }
+  }
+  function prevFrame() {
+    if (!Prev.on || !Audio.ctx) return;
+    Prev.at = Math.min(Prev.len, Math.max(0, Audio.ctx.currentTime - Prev.t0));
+    prevShow(Prev.at);
+    Prev.raf = requestAnimationFrame(prevFrame);
+  }
+  function prevPlay(from) {
+    stopAudio();
+    if (!S.midi) return;
+    prevBuild();
+    if (!Prev.ev.length) return;
+    if (from >= Prev.len) from = 0;
+    const c = actx();
+    Prev.on = true; Prev.at = from; Prev.t0 = c.currentTime + 0.05 - from;
+    Prev.i = 0; while (Prev.i < Prev.ev.length && Prev.ev[Prev.i].t < from) Prev.i++;
+    $("prevBtn").textContent = "❚❚ Pause";
+    Prev.timer = setInterval(prevPump, 40); prevPump();
+    Prev.raf = requestAnimationFrame(prevFrame);
+  }
+  function prevHalt() {                         /* (stopAudio's: the place stays, for the next ▶) */
+    if (!Prev.on) return;
+    Prev.on = false;
+    clearInterval(Prev.timer); cancelAnimationFrame(Prev.raf);
+    $("prevBtn").textContent = "▶ Preview";
+    prevShow(Prev.at);
+  }
+  $("bpmIn").addEventListener("change", () => { if ($("prevSel").value === "chop") prevRefresh(); });
+  $("prevBtn").addEventListener("click", () => Prev.on ? stopAudio() : prevPlay(Prev.at));
+  $("prevSel").addEventListener("change", () => {
+    const s = Math.min(1, Prev.at / (Prev.len || 1)), on = Prev.on;
+    stopAudio(); prevBuild(); Prev.at = s * Prev.len; prevShow(Prev.at);
+    if (on) prevPlay(Prev.at);
+  });
+  $("prevPos").addEventListener("input", () => { const s = +$("prevPos").value; if (Prev.on) prevPlay(s); else { Prev.at = s; prevShow(s); } });
+  function prevRefresh() { if (!S.midi) return; if (Prev.on) prevPlay(Prev.at); else { prevBuild(); Prev.at = Math.min(Prev.at, Prev.len); prevShow(Prev.at); } }
+
   /* ---- 5 sending */
+  const lim = () => Core.limits(S.dev);
   function currentPlan() {
     return Core.plan(S.frags, { dedupe: $("dedupChk").checked, alloc: $("allocSel").value, from: Math.max(1, +$("fromIn").value || 1),
-                                used: S.dev ? S.dev.used : null });
+                                used: S.dev ? S.dev.used : null, lim: lim() });
   }
   function showPlan() {
     if (!S.frags.length) return;
-    const pl = currentPlan(), box = $("slots"), mine = new Set(pl.slots);
-    $("fragSum").textContent = `${S.frags.length} in the piece, ${pl.uniq.length} different`;
+    const pl = currentPlan(), L = lim(), box = $("slots"), mine = new Set(pl.slots);
+    $("fragSum").textContent = `${S.frags.length} in the piece (of ${L.pmax}), ${pl.uniq.length} different, ${pl.notes} notes`;
+    $("fromIn").max = L.nuser;
     box.innerHTML = "";
-    for (let s = 0; s < Core.NUSER; s++) {
+    for (let s = 0; s < L.nuser; s++) {
       const i = document.createElement("i"), used = S.dev && S.dev.used[s];
       i.className = mine.has(s) ? (used ? "over" : "mine") : used ? "used" : "";
       i.title = "U" + (s + 1) + (mine.has(s) ? (used ? ": replaced" : ": new") : used ? ": in use" : "");
@@ -706,7 +883,8 @@ if (typeof module !== "undefined") module.exports = Core;
     const over = pl.slots.filter((s) => S.dev && S.dev.used[s]).length;
     const info = pl.errors.length ? pl.errors.join(". ") + "."
       : `U${pl.slots.length ? Math.min(...pl.slots) + 1 : "-"}–U${pl.slots.length ? Math.max(...pl.slots) + 1 : "-"}: ${pl.uniq.length} slot${pl.uniq.length === 1 ? "" : "s"}` +
-        (S.dev ? (over ? `, ${over} of them replaced (red)` : ", all free") : " (connect the FM-1 to see which are free)");
+        (S.dev ? (over ? `, ${over} of them replaced (red)` : ", all free") : " (connect the FM-1 to see which are free)") +
+        (pl.warnings.length ? ". " + pl.warnings.join(". ") : "");
     $("slotInfo").textContent = info;
     $("slotInfo").classList.toggle("err", pl.errors.length > 0);
     $("sendBtn").disabled = !S.out || S.busy || pl.errors.length > 0;
@@ -732,7 +910,7 @@ if (typeof module !== "undefined") module.exports = Core;
   function frames() {
     const pl = currentPlan(), out = [];
     pl.uniq.forEach((f, i) => out.push(Core.encPutFrag(pl.slots[i], f)));
-    out.push(Core.encPutPiece(+$("pieceSel").value, $("playChk").checked ? 1 : 0, +$("voicesIn").value || 16, $("nameIn").value, pl.list));
+    out.push(Core.encPutPiece(+$("pieceSel").value, $("playChk").checked ? 1 : 0, +$("voicesIn").value || 16, $("nameIn").value, pl.list, lim().proto));
     out.push(Core.encSave());
     return out;
   }
@@ -761,14 +939,15 @@ if (typeof module !== "undefined") module.exports = Core;
     });
   }
   function onMidi(e) {
-    const r = Core.decode(e.data);
+    const r = Core.decode(e.data, S.dev ? S.dev.proto : Core.PROTO);
     if (r && waiting) waiting(r);
   }
   async function hello() {
     const r = await request(Core.encHello(), 0);
     S.dev = r;
     const used = r.used.filter(Boolean).length;
-    $("devText").textContent = `${r.version} · ${used} of ${r.nuser} slots in use${r.unsaved ? " · unsaved" : ""}`;
+    $("devText").textContent = `${r.version} · ${used} of ${r.nuser} slots` + (r.pool ? `, ${r.poolUsed} of ${r.pool} notes` : "") +
+      ` in use${r.unsaved ? " · unsaved" : ""}`;
     $("devDot").className = "dot on";
     pieceOptions(); showPlan();
     return r;
@@ -780,8 +959,9 @@ if (typeof module !== "undefined") module.exports = Core;
     try {
       for (let i = 0; i < fr.length; i++) {
         const cmd = fr[i][4], r = await request(fr[i], cmd);
+        if (r.rc === 2) throw new Error(`no room on the FM-1 for U${r.slot + 1}'s notes (all the slots share ${S.dev.pool}): free some slots, or send fewer notes`);
         if (r.rc) throw new Error(`the FM-1 refused ${cmd === 1 ? "U" + (r.slot + 1) : "the piece"} (rc ${r.rc})`);
-        if (cmd === 1 && r.kept < fr[i][8]) log(`U${r.slot + 1}: ${fr[i][8] - r.kept} overlapping notes left out`);
+        if (cmd === 1 && r.kept < fr[i][9]) log(`U${r.slot + 1}: ${fr[i][9] - r.kept} overlapping notes left out`);
         $("prog").style.width = ((i + 1) / fr.length * 100) + "%";
       }
       log(`sent ${fr.length - 2} fragments and PIECE ${+$("pieceSel").value + 1}`, "okc");

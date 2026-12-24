@@ -5,24 +5,26 @@
  * and any MIDI file the page chops.
  *
  * F0 7D 4D 4E cmd ... F7 (7D = non-commercial, "MN" = MINIMALISM; every request gets one reply with the same cmd).
- * Numbers above 127 go as two 7-bit bytes, low first (lo hi). rc: 0 ok, 1 out of range or malformed.
- *   0 HELLO                       -> 0, protocol (1), slots lo hi, pieces, notes a fragment, ticks a fragment lo hi,
- *                                    ticks a quarter, unsaved (1: not in flash yet), playing, the piece now (1..),
- *                                    the slots in use (a bit each, 7 a byte, slot 0 in bit 0 of the first), per
- *                                    piece: its fragments, its voices, its name (11 bytes, 0 padded), then
- *                                    APP_NAME " " APP_VER, 0
+ * Numbers above 127 go as two 7-bit bytes, low first (lo hi). rc: 0 ok, 1 out of range or malformed, 2 no room (the
+ * notes of all the slots share one pool: a fragment that does not fit leaves its slot as it was).
+ *   0 HELLO                       -> 0, protocol (2), slots(2), pieces, notes a fragment, ticks a fragment(2), ticks a
+ *                                    quarter, unsaved (1: not in flash yet), playing, the piece now (1..), the pool's
+ *                                    notes(2), those in use(2), places a piece(2), the slots in use (a bit each, 7 a
+ *                                    byte, slot 0 in bit 0 of the first), per piece: its fragments(2), its voices, its
+ *                                    name (11 bytes, 0 padded), then APP_NAME " " APP_VER, 0
  *   1 PUT FRAGMENT slot(2) len(2) n, n x (note, vel, start(2), dur(2))
  *                                 -> 1, slot(2), rc, notes kept (a fragment plays one note at a time: one that
  *                                    starts under another is left out, as on the FM-1); len 0 empties the slot
  *   2 GET FRAGMENT slot(2)        -> 2, slot(2), rc, len(2), n, n x (note, vel, start(2), dur(2))
- *   3 PUT PIECE k flags voices name(11) n, n x slot
+ *   3 PUT PIECE k flags voices name(11) n(2), n x slot(2)
  *                                 -> 3, k, rc (k 0..7 = PIECE 1..8; flags bit 0: play it now, from the top; the piece
  *                                    playing now takes the new list at once in any case)
- *   4 GET PIECE k                 -> 4, k, rc, voices, name(11), n, n x slot
+ *   4 GET PIECE k                 -> 4, k, rc, voices, name(11), n(2), n x slot(2)
  *   5 SAVE                        -> 5, unsaved, playing (to flash as soon as the FM-1 is stopped and quiet)
  *
  * Use: include it after inc_engine.h, with these defined first (the app's; tests/ml_link_test.c has its own):
- *   static void ml_apply_frag(uint32_t slot, const inc_ufrag_t *u)                 a fragment checked, to slot
+ *   static int ml_apply_frag(uint32_t slot, const inc_ufrag_t *u)                  a fragment checked, to slot (0, or
+ *                                                                                  -1: no room)
  *   static void ml_apply_piece(uint32_t k, const inc_piece_t *q, const char *name, uint32_t flags)
  *   static void ml_get_piece(uint32_t k, inc_piece_t *q, char *name)               (name: 12 bytes)
  *   static void ml_apply_save(void)
@@ -35,13 +37,17 @@
 #define ML_HDR0 0x7Du
 #define ML_HDR1 'M'
 #define ML_HDR2 'N'
-#define ML_PROTO 1u
+#define ML_PROTO 2u
 #define ML_NPIECE 8u
 #define ML_NAME 11u
 enum { ML_HELLO, ML_PUT_FRAG, ML_GET_FRAG, ML_PUT_PIECE, ML_GET_PIECE, ML_SAVE };
 
-#define ML_OUT_MAX (8u + 6u * INC_UEV + 8u)      /* the longest reply: a fragment (HELLO: ~170) */
-static uint8_t ml_out[ML_OUT_MAX > 200u ? ML_OUT_MAX : 200u];
+#define ML_OUT_MAX (5u + 2u + ML_NAME + 2u + 2u * INC_PMAX + 8u)   /* the longest reply: a piece (HELLO: ~250, a
+                                                 * fragment ~210) */
+#define ML_IN_MAX (7u + ML_NAME + 2u + 2u * INC_PMAX)   /* the longest request: a piece (7D 4D 4E cmd k flags
+                                                 * voices, the name, n, the slots) */
+_Static_assert(ML_IN_MAX <= 620u, "a piece fits a SysEx frame (usb.c: 640)");
+static uint8_t ml_out[ML_OUT_MAX];
 
 static uint32_t ml_u14(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 7; }
 static uint32_t ml_put14(uint8_t *o, uint32_t v) { o[0] = v & 0x7Fu; o[1] = v >> 7 & 0x7Fu; return 2; }
@@ -80,13 +86,16 @@ static uint32_t ml_handle(const uint8_t *p, uint32_t n)
         ml_out[w++] = (uint8_t)(unsaved != 0u);
         ml_out[w++] = (uint8_t)(playing != 0u);
         ml_out[w++] = (uint8_t)(piece & 0x7Fu);
+        w += ml_put14(ml_out + w, INC_POOL);
+        w += ml_put14(ml_out + w, inc_pool_used);
+        w += ml_put14(ml_out + w, INC_PMAX);
         for (i = 0; i < INC_NUSER; i += 7u) {
-            for (b = 0, k = 0; k < 7u && i + k < INC_NUSER; k++) if (inc_user[i + k].len) b |= 1u << k;
+            for (b = 0, k = 0; k < 7u && i + k < INC_NUSER; k++) if (inc_ulen(i + k)) b |= 1u << k;
             ml_out[w++] = (uint8_t)b;
         }
         for (k = 0; k < ML_NPIECE; k++) {
             ml_get_piece(k, &q, name);
-            ml_out[w++] = q.n > INC_PMAX ? 0u : q.n;
+            w += ml_put14(ml_out + w, q.n > INC_PMAX ? 0u : q.n);
             ml_out[w++] = q.voices & 0x7Fu;
             for (i = 0; i < ML_NAME; i++) ml_out[w++] = (uint8_t)name[i] & 0x7Fu;
         }
@@ -111,7 +120,7 @@ static uint32_t ml_handle(const uint8_t *p, uint32_t n)
         }
         if (u.len && u.len < INC_EIGHTH) u.len = INC_EIGHTH;   /* (as SAVE on the FM-1 does) */
         ml_check(&u);
-        ml_apply_frag(slot, &u);
+        if (ml_apply_frag(slot, &u)) { ml_out[w++] = 2; ml_out[w++] = 0; break; }
         ml_out[w++] = 0;
         ml_out[w++] = u.n;
         break;
@@ -123,11 +132,12 @@ static uint32_t ml_handle(const uint8_t *p, uint32_t n)
         w += ml_put14(ml_out + w, slot);
         if (slot >= INC_NUSER) { ml_out[w++] = 1; break; }
         ml_out[w++] = 0;
-        w += ml_put14(ml_out + w, inc_user[slot].len);
-        k = inc_user[slot].n > INC_UEV ? INC_UEV : inc_user[slot].n;
+        inc_uget(slot, &u);
+        w += ml_put14(ml_out + w, u.len);
+        k = u.n > INC_UEV ? INC_UEV : u.n;
         ml_out[w++] = (uint8_t)k;
         for (i = 0; i < k; i++) {
-            const inc_ev_t *e = &inc_user[slot].ev[i];
+            const inc_ev_t *e = &u.ev[i];
             ml_out[w++] = e->note & 0x7Fu; ml_out[w++] = e->vel & 0x7Fu;
             w += ml_put14(ml_out + w, e->start);
             w += ml_put14(ml_out + w, e->dur);
@@ -136,17 +146,17 @@ static uint32_t ml_handle(const uint8_t *p, uint32_t n)
     }
     case ML_PUT_PIECE: {
         uint32_t cnt;
-        if (n < 19u) return 0;
+        if (n < 20u) return 0;
         k = p[4];
         ml_out[w++] = (uint8_t)k;
-        cnt = p[18];
-        if (k >= ML_NPIECE || p[6] < 1u || p[6] > 16u || cnt > INC_PMAX || n != 19u + cnt) { ml_out[w++] = 1; break; }
-        for (i = 0; i < cnt; i++) if (p[19u + i] >= INC_NUSER) break;
+        cnt = ml_u14(p + 18);
+        if (k >= ML_NPIECE || p[6] < 1u || p[6] > 16u || cnt > INC_PMAX || n != 20u + 2u * cnt) { ml_out[w++] = 1; break; }
+        for (i = 0; i < cnt; i++) if (ml_u14(p + 20u + 2u * i) >= INC_NUSER) break;
         if (i < cnt) { ml_out[w++] = 1; break; }
         for (i = 0; i < sizeof q; i++) ((uint8_t *)&q)[i] = 0;
         q.voices = p[6];
-        q.n = (uint8_t)cnt;
-        for (i = 0; i < cnt; i++) q.frag[i] = p[19u + i];
+        q.n = (uint16_t)cnt;
+        for (i = 0; i < cnt; i++) q.frag[i] = (uint16_t)ml_u14(p + 20u + 2u * i);
         ml_name_in(name, p + 7);
         ml_apply_piece(k, &q, name, p[5]);
         ml_out[w++] = 0;
@@ -162,8 +172,8 @@ static uint32_t ml_handle(const uint8_t *p, uint32_t n)
         ml_out[w++] = q.voices & 0x7Fu;
         for (i = 0; i < ML_NAME; i++) ml_out[w++] = (uint8_t)name[i] & 0x7Fu;
         k = q.n > INC_PMAX ? 0u : q.n;
-        ml_out[w++] = (uint8_t)k;
-        for (i = 0; i < k; i++) ml_out[w++] = q.frag[i] & 0x7Fu;
+        w += ml_put14(ml_out + w, k);
+        for (i = 0; i < k; i++) w += ml_put14(ml_out + w, q.frag[i]);
         break;
     case ML_SAVE: {
         uint32_t unsaved, playing, piece;

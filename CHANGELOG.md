@@ -12,6 +12,9 @@ for 16 players and a pulse, on Dinghy 0.6.1.
   any MIDI file chopped into fragments (a track's channel; chords to one note; every beat, 1–8 bars or at the rests;
   cuts added by a click), into the FM-1's slots and a piece, over Web MIDI SysEx while it plays, or as a .syx file.
   The firmware's side: `ml_link.h` (`F0 7D 4D 4E`: hello, put / get a fragment, put / get a piece, save).
+  It previews the MIDI file (the whole file, a voice, or a voice as the FM-1 plays it, a playhead on the timeline),
+  and takes the FM-1's own limits from its HELLO: protocol 2's 512 slots, 256 places a piece (14-bit counts and
+  slots) and its pool of notes; protocol 1 (128 slots, 64 places) still works.
 - **No score in the firmware.** In C's 53 fragments live only in the web app. A new FM-1 has MINIMALISM's own DEMO
   piece in PIECE 1. Saved pieces of the earlier builds keep their user fragments (In C's places in them are dropped);
   the ensembles start again from the new factory ones.

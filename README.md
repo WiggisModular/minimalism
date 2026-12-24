@@ -63,7 +63,9 @@ Open [`web/minimalism.html`](web/minimalism.html) in Chrome, Edge, Firefox or Op
 none) and connect the FM-1 over USB. It is one file with nothing to install; the releases carry it next to the
 packages.
 
-1. **Source:** a MIDI file (open it or drop it), or **Use In C**: Riley's 53 fragments as they are.
+1. **Source:** a MIDI file (open it or drop it), or **Use In C**: Riley's 53 fragments as they are. **Preview** plays
+   the file in the browser: all of it, the chosen voice, or the chosen voice as the FM-1 will play it (one note at a
+   time, on the grid, at the tempo of step 4), with a playhead on the timeline and the fragment it is in lit.
 2. **Voice:** each track's channels, with their instrument, notes and range. A player plays one note at a time:
    chords become their top note, bottom note or first note.
 3. **Chop:** every beat, 2 beats or 1–8 bars, or at the rests; on a grid (16ths by default), transposed if you like.
@@ -72,7 +74,8 @@ packages.
    fragments share a slot.
 4. **Fragments:** click one to hear it looped, or play them all in order.
 5. **Send:** into which PIECE, its name, its voices, into the free slots or from a slot on (the slots it would
-   replace show red). The FM-1 takes it while it plays and keeps it once it is stopped, as with a SAVE. Without Web
+   replace show red). How many slots, places in a piece and notes it holds, the FM-1's HELLO says (with none: 512
+   slots, 256 places, 4096 notes, the firmware's own; an FM-1 with MINIMALISM 0.1's protocol 1: 128 and 64). The FM-1 takes it while it plays and keeps it once it is stopped, as with a SAVE. Without Web
    MIDI, **Download .syx** and send the file with any SysEx tool.
 
 The SysEx it speaks is in [`firmware/src/ml_link.h`](firmware/src/ml_link.h): `F0 7D 4D 4E` and a command (hello,

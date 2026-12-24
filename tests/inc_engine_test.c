@@ -7,7 +7,9 @@
  * (without waiting for the others), the piece ends; the spread never passes inc_spread (1, 3, 8); a held
  * player never moves on by itself, and does not hold the others back; the repeats are min..max as they are (any length); the endings (all wait on the last, each loops on its own); a tap moves a player exactly one fragment; every note-on has its note-off (per channel
  * and note); a silent (muted) player sends nothing; the score's lengths are whole eighths; a note sounds 90 % of its length; the audition (the piano
- * roll) plays its fragment alone, looped and transposed, the ensemble silent and in place, and ends clean. */
+ * roll) plays its fragment alone, looped and transposed, the ensemble silent and in place, and ends clean; the slots'
+ * notes in one pool (a slot that grows, shrinks or empties moves the rest, while it plays; a full pool refuses); a
+ * piece of 256 places to its end; the play-through (each place once, in order, then done). */
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -34,38 +36,49 @@ static void sound(uint32_t p, uint32_t note, uint32_t vel)
 #define INC_NFRAG INCS_N
 #define U_OWN 100u                              /* a slot of the test's own, past In C's */
 
+static void inc_score_frag(uint32_t f, inc_ufrag_t *u)   /* In C's #f+1, checked */
+{
+    uint32_t i;
+    memset(u, 0, sizeof *u);
+    u->len = INCS_LEN[f];
+    for (i = INCS_FRAG_EV[f]; i < INCS_FRAG_EV[f + 1u]; i++) {
+        u->ev[u->n].note = INCS_EV[i].note; u->ev[u->n].vel = INCS_EV[i].vel;
+        u->ev[u->n].start = INCS_EV[i].start; u->ev[u->n].dur = INCS_EV[i].dur;
+        u->n++;
+    }
+    inc_frag_check(u);
+}
+static int inc_is_score(uint32_t f)             /* U(f+1) holds In C's #f+1 */
+{
+    static inc_ufrag_t a, b;
+    inc_score_frag(f, &a);
+    inc_uget(f, &b);
+    return !memcmp(&a, &b, sizeof a);
+}
+static int fails;
+#define CHECK(c, ...) do { if (!(c)) { printf("FAIL %s:%d  ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
 static void inc_load(void)                      /* In C into U1..U53, as the web app does */
 {
-    uint32_t f, i;
-    for (f = 0; f < INCS_N; f++) {
-        inc_ufrag_t *u = &inc_user[f];
-        memset(u, 0, sizeof *u);
-        u->len = INCS_LEN[f];
-        for (i = INCS_FRAG_EV[f]; i < INCS_FRAG_EV[f + 1u]; i++) {
-            u->ev[u->n].note = INCS_EV[i].note; u->ev[u->n].vel = INCS_EV[i].vel;
-            u->ev[u->n].start = INCS_EV[i].start; u->ev[u->n].dur = INCS_EV[i].dur;
-            u->n++;
-        }
-        inc_frag_check(u);
-    }
+    static inc_ufrag_t u;
+    uint32_t f;
+    inc_offsets();                              /* (an empty pool, as after a load of nothing) */
+    for (f = 0; f < INCS_N; f++) { inc_score_frag(f, &u); CHECK(!inc_uset(f, &u), "U%u: no room", f + 1u); }
 }
 static void inc_piece_inc(inc_piece_t *q)       /* the piece: 16 players, U1..U53 in order */
 {
     uint32_t i;
     memset(q, 0, sizeof *q);
     q->voices = 16; q->n = INCS_N;
-    for (i = 0; i < INCS_N; i++) q->frag[i] = (uint8_t)(INC_ID_USER + i);
+    for (i = 0; i < INCS_N; i++) q->frag[i] = (uint16_t)(INC_ID_USER + i);
 }
 
-static int fails;
-#define CHECK(c, ...) do { if (!(c)) { printf("FAIL %s:%d  ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
 
 static uint32_t spread_now(void)
 {
-    uint32_t p, lo = 99, hi = 0;
+    uint32_t p, lo = 0xFFFFu, hi = 0;
     for (p = 0; p < INC_NP; p++)
         if (inc_state[p] != INC_DONE && !inc_hold[p]) { if (inc_frag[p] < lo) lo = inc_frag[p]; if (inc_frag[p] > hi) hi = inc_frag[p]; }
-    return hi >= lo && lo != 99 ? hi - lo : 0;
+    return hi >= lo && lo != 0xFFFFu ? hi - lo : 0;
 }
 
 static long early_out;                          /* players out of #53 while another was still before it */
@@ -122,7 +135,8 @@ int main(void)
     uint32_t f, p, i;
     inc_piece_t pc;
     inc_load();
-    for (f = 0; f < INCS_N; f++) CHECK(inc_user[f].n == INCS_FRAG_EV[f + 1u] - INCS_FRAG_EV[f], "U%u: the check dropped notes", f + 1u);
+    for (f = 0; f < INCS_N; f++) CHECK(inc_store.n[f] == INCS_FRAG_EV[f + 1u] - INCS_FRAG_EV[f] && inc_is_score(f), "U%u: the check dropped notes", f + 1u);
+    CHECK(inc_pool_used == INCS_FRAG_EV[INCS_N], "the pool: %u notes, In C has %u", inc_pool_used, (uint32_t)INCS_FRAG_EV[INCS_N]);
     inc_piece_inc(&pc);
     set_piece(&pc);                             /* In C */
     /* the score */
@@ -246,10 +260,12 @@ int main(void)
     /* a piece of the pool: 4 voices; a fragment of its own (U101: C D E, a bar), In C's #7, U101 again; the rest silent */
     {
         uint32_t n, q, plays[INC_NP] = {0};
-        inc_ufrag_t *u = &inc_user[U_OWN];
+        static inc_ufrag_t own, empty;
+        inc_ufrag_t *u = &own;
         memset(u, 0, sizeof *u);
         u->len = 96; u->n = 3;
         for (i = 0; i < 3u; i++) { u->ev[i].note = (uint8_t)(60u + 2u * i); u->ev[i].vel = 100; u->ev[i].start = (uint16_t)(24u * i); u->ev[i].dur = 24; }
+        CHECK(!inc_uset(U_OWN, u) && inc_ulen(U_OWN) == 96u, "U101: not set");
         memset(&pc, 0, sizeof pc);
         pc.voices = 4; pc.n = 3; pc.frag[0] = INC_ID_USER + U_OWN; pc.frag[1] = 6; pc.frag[2] = INC_ID_USER + U_OWN;
         set_piece(&pc);
@@ -285,7 +301,7 @@ int main(void)
         pc.n = 0; set_piece(&pc);
         inc_reset(25); run_ticks(3);
         CHECK(inc_finished, "empty piece: not finished");
-        memset(&inc_user[U_OWN + 1u], 0, sizeof inc_user[U_OWN + 1u]);
+        CHECK(!inc_uset(U_OWN + 1u, &empty) && !inc_ulen(U_OWN + 1u), "U102: not emptied");
         pc.n = 1; pc.voices = 2; pc.frag[0] = INC_ID_USER + U_OWN + 1u; set_piece(&pc);
         inc_reset(27); memset(notes, 0, sizeof notes);
         run_ticks(24u * 4u * 100u);
@@ -367,6 +383,108 @@ int main(void)
         inc_audition = 0; inc_tick();
         for (n = 0; n < 128u; n++) CHECK(on_cnt[17][n] == 0, "edit audition: note %u left on", n);
         (void)q;
+        inc_piece_inc(&pc); set_piece(&pc);
+    }
+
+    /* the pool: In C plays (16 players) while the slots before and among its fragments grow, shrink and empty; no
+     * note is left on, every one of In C's fragments is itself again after, the pool counts what is in it; a fragment
+     * that does not fit is refused and changes nothing */
+    {
+        static inc_ufrag_t big, sm, none;
+        uint32_t n, k, used0, s, before;
+        memset(&big, 0, sizeof big);
+        big.len = 96; big.n = INC_UEV;
+        for (i = 0; i < INC_UEV; i++) { big.ev[i].note = (uint8_t)(48u + i); big.ev[i].vel = 90; big.ev[i].start = (uint16_t)(3u * i); big.ev[i].dur = 3; }
+        sm = big; sm.n = 2;
+        inc_load();
+        used0 = inc_pool_used;
+        inc_piece_inc(&pc); set_piece(&pc);
+        inc_auto = 1; inc_silent = silent_test = 0; inc_rep_min = 2; inc_rep_max = 4; inc_end = INC_END_EACH;
+        memset((void *)inc_hold, 0, sizeof inc_hold);
+        inc_reset(31);
+        memset(on_cnt, 0, sizeof on_cnt); bad_off = 0;
+        for (k = 0; k < 400u && !inc_finished; k++) {
+            uint32_t slot = 54u + k % 40u;      /* (slots after In C's: In C's notes stay where they are) */
+            if (k % 3u == 0) CHECK(!inc_uset(slot, &big), "pool: U%u big", slot + 1u);
+            else if (k % 3u == 1) CHECK(!inc_uset(slot, &sm), "pool: U%u small", slot + 1u);
+            else CHECK(!inc_uset(slot, &none), "pool: U%u emptied", slot + 1u);
+            run_ticks(24u * 3u);
+        }
+        CHECK(bad_off == 0, "pool, playing: %ld stray note-offs", bad_off);
+        /* In C's own slots change under the players: #1 big while they play, then back */
+        inc_reset(33);
+        for (k = 0; k < 60u; k++) {
+            f = k % INCS_N;
+            if (k & 1u) { CHECK(!inc_uset(f, &big), "pool: U%u big", f + 1u); }
+            else { static inc_ufrag_t back; inc_score_frag((k / 2u) % INCS_N, &back); inc_uset((k / 2u) % INCS_N, &back); }
+            run_ticks(24u * 2u);
+        }
+        for (f = 0; f < INCS_N; f++) { static inc_ufrag_t back; inc_score_frag(f, &back); inc_uset(f, &back); }
+        for (k = 54; k < 94u; k++) inc_uset(k, &none);
+        run_ticks(24u * 4u * 400u);
+        inc_silence();
+        for (p = 0; p < 18u; p++) for (n = 0; n < 128u; n++) CHECK(on_cnt[p][n] == 0, "pool: player %u note %u left on", p + 1u, n);
+        CHECK(bad_off == 0, "pool: %ld stray note-offs", bad_off);
+        for (f = 0; f < INCS_N; f++) CHECK(inc_is_score(f), "pool: U%u is not In C's #%u after", f + 1u, f + 1u);
+        CHECK(inc_pool_used == used0, "pool: %u notes used, %u expected", inc_pool_used, used0);   /* (In C and U101) */
+        { uint32_t sum = 0; for (k = 0; k < INC_NUSER; k++) { CHECK(inc_uoff[k] == sum, "pool: U%u begins at %u, not %u", k + 1u, inc_uoff[k], sum); sum += inc_store.n[k]; } }
+        /* full */
+        for (s = 200; inc_pool_used + INC_UEV <= INC_POOL; s++) CHECK(!inc_uset(s, &big), "pool: U%u, room left", s + 1u);
+        before = inc_pool_used;
+        CHECK(inc_uset(s, &big) == -1 && !inc_ulen(s) && inc_pool_used == before, "pool full: U%u taken", s + 1u);
+        CHECK(inc_uset(0, &big) == -1 && inc_is_score(0), "pool full: U1 grown, or changed");
+        CHECK(!inc_uset(200, &sm) && !inc_uset(s, &big), "pool: room made, U%u still refused", s + 1u);
+        for (k = 200; k <= s; k++) inc_uset(k, &none);
+        CHECK(inc_pool_used == used0, "pool emptied: %u notes", inc_pool_used);
+        for (f = 0; f < INCS_N; f++) CHECK(inc_is_score(f), "pool full: U%u is not In C's #%u", f + 1u, f + 1u);
+    }
+
+    /* a piece of INC_PMAX (256) places, each a fragment of its own one note (U257..U512): every player walks to the
+     * last place and the piece ends; HELLO-sized ids and counts all the way */
+    {
+        static inc_ufrag_t one;
+        uint32_t k, reached = 0, n;
+        memset(&one, 0, sizeof one);
+        one.len = INC_EIGHTH; one.n = 1; one.ev[0].vel = 90; one.ev[0].dur = INC_EIGHTH;
+        for (k = 0; k < INC_PMAX; k++) { one.ev[0].note = (uint8_t)(36u + k % 60u); CHECK(!inc_uset(INC_NUSER - INC_PMAX + k, &one), "256: U%u", INC_NUSER - INC_PMAX + k + 1u); }
+        memset(&pc, 0, sizeof pc);
+        pc.voices = 3; pc.n = INC_PMAX;
+        for (k = 0; k < INC_PMAX; k++) pc.frag[k] = (uint16_t)(INC_ID_USER + INC_NUSER - INC_PMAX + k);
+        set_piece(&pc);
+        inc_auto = 1; inc_rep_min = 1; inc_rep_max = 2; inc_spread = 3; inc_end = INC_END_EACH;
+        inc_reset(35);
+        memset(on_cnt, 0, sizeof on_cnt); memset(notes, 0, sizeof notes); bad_off = 0;
+        for (i = 0; i < 24u * 4u * 2000u && !inc_finished; i++) {
+            inc_tick();
+            for (p = 0; p < 3u; p++) if (inc_frag[p] == INC_PMAX - 1u) reached |= 1u << p;
+            CHECK(spread_now() <= 3u, "256: spread %u", spread_now());
+        }
+        CHECK(inc_finished && reached == 7u, "256 places: finished %u, players at the last %x", inc_finished, reached);
+        for (p = 0; p < 3u; p++) CHECK(notes[p] >= (long)INC_PMAX, "256: player %u played %ld notes", p + 1u, notes[p]);
+        for (p = 0; p < 18u; p++) for (n = 0; n < 128u; n++) CHECK(on_cnt[p][n] == 0, "256: player %u note %u left on", p + 1u, n);
+
+        /* the play-through: each place once, in order, as player 17 (INC_AUD); the ensemble silent; then done */
+        inc_reset(37);
+        memset(notes, 0, sizeof notes); bad_off = 0;
+        inc_through = 1; inc_through_done = 0; inc_aud_transpose = 0;
+        {
+            uint32_t last = 0, ordered = 1;
+            for (i = 0; i < INC_PMAX * INC_EIGHTH + 10u && !inc_through_done; i++) {
+                inc_tick();
+                if (inc_thru_at < last) ordered = 0;
+                last = inc_thru_at;
+            }
+            CHECK(inc_through_done && ordered && last == INC_PMAX - 1u, "through: done %u, in order %u, last %u", inc_through_done, ordered, last);
+            CHECK(i == INC_PMAX * INC_EIGHTH + 1u, "through: %u ticks, not %u", i, INC_PMAX * INC_EIGHTH + 1u);
+        }
+        CHECK(notes[INC_AUD] == (long)INC_PMAX, "through: %ld notes, not %u", notes[INC_AUD], INC_PMAX);
+        for (p = 0; p < INC_NP; p++) CHECK(notes[p] == 0, "through: player %u played", p + 1u);
+        for (n = 0; n < 128u; n++) CHECK(on_cnt[INC_AUD][n] == 0, "through: note %u left on", n);
+        inc_through = 0; inc_through_done = 0; inc_tick();   /* (the ensemble on again: the pulse sounds) */
+        CHECK(!inc_thru.active, "after through: still active");
+        inc_silence();
+        for (p = 0; p < 18u; p++) for (n = 0; n < 128u; n++) CHECK(on_cnt[p][n] == 0, "after through: player %u note %u left on", p + 1u, n);
+        for (k = 0; k < INC_PMAX; k++) inc_uset(INC_NUSER - INC_PMAX + k, &(inc_ufrag_t){0});
         inc_piece_inc(&pc); set_piece(&pc);
     }
 
