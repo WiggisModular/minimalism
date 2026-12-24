@@ -46,7 +46,7 @@ Edits are heard at once and kept until you SAVE them; a `*` marks them.
 | **SEL** (a tap) | ARRANGE the piece. KNOB 1: the piece (PIECE 1–8; it starts from the top). KNOB 2: its voices (1–16). SELECT: a place in its list (the last, **+**, adds one). ALGORITHM: the fragment at that place, from the slots in use. OCT−: take it out. OCT+: copy it after itself. SEQ: edit the fragment there (on **+**: a new one, in the first empty slot). KNOB 4: tempo. Places with a player on them are lit. |
 | **SEQ** (a tap) | The FRAGMENT editor, a piano roll: pitch up, time across, the cursor a blue column. It opens on the selected voice's fragment (or the arranger's) with that voice's instrument; unsaved edits stay. SELECT: the fragment (U1–U128). Any key writes a note at the cursor (its length and velocity from KNOB 2 / 3) and moves the cursor on. KNOB 1: the cursor (16ths). KNOB 2 / 3: length / velocity, also of the note under the cursor (white). KNOB 4: the fragment's length (eighths, up to 8 bars). FX: delete the note under the cursor. ARP: a rest. OCT− / OCT+: the keys' octave. ALGORITHM: the instrument heard here (not the ensemble's). PLAY stops the piece and loops only this fragment, edits included (audio only, no MIDI); PLAY again stops it. A key you write is heard. SEQ goes back. |
 | **EDIT** | SETTINGS: KNOB 1 pulse on/off, KNOB 2 auto (players move on by themselves; off = only your taps move them), KNOB 3 SYNC AUTO / INTERNAL, KNOB 4 how the piece ends: AFTER THE LAST (a player on the last fragment keeps repeating it until every player has reached it and played its repeats there; then they all finish, each at the end of its repeat), EVERY VOICE OUT (each player plays the last fragment out and stops, the piece ends with the last one; the default) or LOOP FROM THE TOP (a player that has played the last fragment out starts again from the first on its own while the others play on; the spread counts the rounds; it plays until PLAY stops it). It also shows the audio interrupt's worst-case time. EDIT again or HOME goes back. |
-| **HOME, held 5 s** | HELP for the page you were on (6 pages: the players, the mixer, arranging, fragments, save / load, settings). SELECT steps through them; any button goes back to that page and does nothing else. |
+| **HOME, held 5 s** | HELP for the page you were on (6 pages: the players, the mixer, arranging, fragments, save / load, settings; a 7th, CREDITS: what MINIMALISM is built on). SELECT steps through them; any button goes back to that page and does nothing else. |
 | **MASTER** | Volume. |
 
 An ensemble stores each voice's instrument, octave, level, mute and solo. The repeats, the spread, the tempo and the
@@ -143,15 +143,23 @@ web/minimalism.html         the web app, and In C's score (the only copy; tools/
 tests/inc_engine_test.c     whole performances of In C: the spread, HOLD, taps, mute, no stuck notes
 tests/web_test.mjs, tests/ml_link_test.c   the web app's chopping and frames, through the firmware's decoder
 firmware/src/platform.c     Dinghy's plumbing, unchanged
+framework/                  Foundation's framework (foundation-v1.0.8, MPL-2.0), as it came: the UI's pages, button LEDs,
+                            redraws, the knobs' ranges and the Credits page are built on it (docs/foundation-conformance.md)
 ```
 
 The `inc_*` files and `ml_link.h` touch no hardware, so a VIBE FM port can reuse them as they are.
+
+**The UI on Foundation.** The pages, the button LEDs, the redraws, the knobs' ranges and the CREDITS page use
+[Foundation](https://github.com/BridgeTech-Agent-Lab/foundation)'s framework: its page router, LED compositor, redraw
+signatures, control descriptors and Credits renderer. The platform under it stays Dinghy's. `foundation.snapshot`
+records the commit; [docs/foundation-conformance.md](docs/foundation-conformance.md) says what is used, what is not and
+why; `tests/run_tests.sh` runs Foundation's own tests too.
 
 ## Credits
 
 - ***In C*** is by **Terry Riley** (1964). MINIMALISM plays by its rules; the score itself is not in the firmware, only in the web app, which sends it. The rights in the composition stay with the composer.
 - The transcription of the 53 fragments (in the web app) follows [teropa/in-c](https://github.com/teropa/in-c) `src/score.json` (ISC), with the score's ties joined.
-- Built on [**Dinghy**](https://github.com/zvenson/dinghy) by zvenson, on [Felucca](https://github.com/hugelton/Felucca) by Leo Kuroshita (Hügelton Instruments) and [SLOOP](https://github.com/isod89/sloop-fm1) (isod89); the SMK-37 layer by M. Geisler (genkigenki). See [LICENSING.md](LICENSING.md).
+- Built on [**Dinghy**](https://github.com/zvenson/dinghy) by zvenson, on [Felucca](https://github.com/hugelton/Felucca) by Leo Kuroshita (Hügelton Instruments) and [SLOOP](https://github.com/isod89/sloop-fm1) (isod89); the SMK-37 layer by M. Geisler (genkigenki). The UI's framework is [Foundation](https://github.com/BridgeTech-Agent-Lab/foundation)'s (BridgeTech Agent Lab, MPL-2.0). See [LICENSING.md](LICENSING.md).
 - Dinghy's own documentation is in `docs/`: [API.md](docs/API.md), [RULES.md](docs/RULES.md), [SMK37.md](docs/SMK37.md).
 
 GPL-3.0-only. Not made or endorsed by M-VAVE.

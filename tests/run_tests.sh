@@ -22,6 +22,12 @@ run "FM-1 app on the host: the default script plays, screens and sound" sh tests
 run "MINIMALISM on the host: PLAY, a tap, a HOLD, mute, solo, the mixer, the settings, STOP" sh tests/run_host.sh tests/scripts/inc.txt
 run "MINIMALISM on the SMK-37 host: the same script (the pads are the white keys)" env BOARD=smk37 sh tests/run_host.sh tests/scripts/inc_smk37.txt
 run "MIDI in on the host: USB, the TRS jack, a clock (Dinghy's script: MINIMALISM plays nothing from notes in)" sh tests/run_host.sh tests/scripts/midi.txt
+run "the pages on the host (Foundation's page router): toggles, the MIXER's 4, the editor's way back, HELP and CREDITS from every page" sh tests/run_host.sh tests/scripts/pages.txt
+for t in framework/*_test.c; do                 # Foundation's own tests of its framework, as it came (foundation.snapshot)
+    n=$(basename "$t" .c)
+    $CC -o "$OUT/foundation_$n" "$t"
+    run "Foundation's framework: $n (framework/, foundation-v1.0.8)" "$OUT/foundation_$n"
+done
 python3 tools/inc_score.py --header build/gen/inc_score.h >/dev/null   # (In C from the web app, for the tests only)
 $CC -Ifirmware/src -Ibuild/gen -o "$OUT/inc_engine_test" tests/inc_engine_test.c
 run "the ensemble: whole performances of In C, the spread, HOLD, taps, mute, no stuck notes (inc_engine.h)" "$OUT/inc_engine_test"

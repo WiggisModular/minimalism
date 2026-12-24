@@ -42,6 +42,11 @@
  *   MIDI in        a clock (24 a quarter) leads the tempo; START plays from the top, STOP stops
  *   SMK-37         the 16 pads are the players too, coloured by what they do
  *
+ * The UI is built on Foundation's framework (BridgeTech-Agent-Lab/foundation, foundation-v1.0.8, MPL-2.0, in
+ * framework/ as it came; foundation.snapshot, docs/foundation-conformance.md): its page router for the pages, its LED
+ * compositor for the buttons, its redraw signatures for the screen, its control descriptors for the knobs' ranges, its
+ * Credits renderer for the last HELP page. The platform under it stays Dinghy's.
+ *
  * Integers only (no FPU, no libgcc, no 64-bit division): docs/RULES.md. */
 #include <stdint.h>
 #define APP_NAME "MINIMALISM"
@@ -53,6 +58,13 @@ static void app_rt(uint32_t st);
 #define MIDI_RT_HOOK(st) app_rt(st)             /* clock and transport as they arrive (usb.c, midi_uart.c) */
 #define LCD_MIRROR 1                            /* FM-1 Mirror: kit_mirror.h */
 #include "platform.c"
+/* Foundation's UI services (framework/, MPL-2.0; plain C, no fm1-base calls): the pages, the button LEDs, the redraws,
+ * the knobs' ranges, the Credits page. control.h's pickup divides 64-bit values; it is never called (docs/RULES.md) */
+#include "../../framework/page.h"
+#include "../../framework/led.h"
+#include "../../framework/display.h"
+#include "../../framework/control.h"
+#include "../../framework/render.h"
 
 /* ---- MIDI out: the ISR plays, the main loop sends (midi_send is main-loop only): a ring, one writer each side */
 #define OQ_N 512u
@@ -788,11 +800,47 @@ static const char *const HELP_TEXT[NHELP][HELP_LINES] = {
     {"SELECT     WHAT:", "  SAVE ENSEMBLE PIECE FRAG", "  LOAD ENSEMBLE PIECE FRAG", "ALGORITHM  THE SLOT", "SAVE AGAIN DO IT", "OTHERS     CANCEL", "", "SAVED TO ANOTHER SLOT: COPY", "A LOAD LETS EDITS GO", "* MARKS UNSAVED EDITS", "FLASH IS WRITTEN AT STOP"},
     {"K1         PULSE ON/OFF", "K2         AUTO: PLAYERS", "           MOVE ON ALONE", "K3         SYNC AUTO/INT", "K4 END     AFTER THE LAST/", "           EVERY VOICE/LOOP", "MIDI OUT   VOICE N ON CH N", "           KITS: GM DRUMS", "MIDI IN    A CLOCK LEADS,", "           START: THE TOP", "MASTER     VOLUME", "HOLD HOME 5 S  THIS HELP"},
 };
+/* the last HELP page: CREDITS, Foundation's standard Credits page (framework/render.h) drawn with Dinghy's screen */
+#define NHELP_PAGES (NHELP + 1u)
+static const uint16_t RENDER_TEXT_C[] = {C_ACC, C_ACC, C_OFF, C_TXT, C_TXT, C_OFF, C_OFF, C_OFF};   /* FmRenderStyle */
+static void ui_render_begin(void *c) { (void)c; lcd_fill(0, 0, 240, 240, C_BLACK); }
+static void ui_render_text(void *c, int32_t x, int32_t y, const char *s, FmRenderStyle st)
+{
+    int32_t w = text_w(&FONT_S, s);
+    (void)c;
+    if (!*s || x < 0 || y < 0 || y > 240 - (int32_t)FONT_S.h) return;
+    if (x + w > 230) x = 230 - w < 0 ? 0 : 230 - w;   /* (Foundation's layout is for a narrower font: a long line, the
+                                                         * SMK-37's identity, moves left, inside the Credits frame) */
+    if (w > 240 - x) w = 240 - x;
+    draw_text_box((uint32_t)x, (uint32_t)y, (uint32_t)w, &FONT_S, s, st <= FM_RENDER_DIM ? RENDER_TEXT_C[st] : C_OFF, 0);
+}
+static void ui_render_rect(void *c, int32_t x, int32_t y, int32_t w, int32_t h, FmRenderStyle st)
+{
+    (void)c;
+    if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 240 || y + h > 240) return;
+    lcd_fill((uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h, st == FM_RENDER_DIM ? C_BLACK : st == FM_RENDER_BAR_VALUE ? C_ACC : C_DARK);
+}
+static void ui_render_end(void *c) { (void)c; lcd_sync(); }
+static const FmStandardRenderOps UI_RENDER = {ui_render_begin, ui_render_text, ui_render_rect, ui_render_end, 0};
+#ifdef FELUCCA_ID
+#define UI_PACKAGE_ID FELUCCA_ID                /* the package's identity (tools/build.py) */
+#else
+#define UI_PACKAGE_ID "HOST"                    /* (tests/host.c: no package) */
+#endif
+static const FmCreditsDescriptor UI_CREDITS = {
+    APP_NAME, APP_VER, UI_PACKAGE_ID, "ZVENSON (DINGHY)", "FOUNDATION ON DINGHY", "GPL-3.0", "A BUTTON BACK", BTN_HOME
+};
+static void draw_credits(void)
+{
+    static const FmCreditsRenderModel model = {&UI_CREDITS, "THE MINIMALISM AUTHORS", 0};
+    fm_standard_render_credits(&UI_RENDER, &model);
+}
 static void draw_help(uint32_t t)               /* the whole screen */
 {
     char s[40], *p = put(s, "HELP ");
     uint32_t i;
-    p = put_u(p, t + 1u); p = put(p, "/"); p = put_u(p, NHELP); p = put(p, "  "); put(p, HELP_TITLE[t]);
+    if (t >= NHELP) { draw_credits(); return; }
+    p = put_u(p, t + 1u); p = put(p, "/"); p = put_u(p, NHELP_PAGES); p = put(p, "  "); put(p, HELP_TITLE[t]);
     lcd_fill(0, 0, 240, 240, C_BLACK);
     draw_text_box(0, 4, 240, &FONT_S, s, C_ACC, 1);
     lcd_fill(0, 22, 240, 1, C_DARK);
@@ -804,12 +852,70 @@ static void draw_help(uint32_t t)               /* the whole screen */
 /* ---- the main loop */
 static void app_idle(void) { oq_drain(); }      /* (a long redraw does not hold the notes back) */
 
-enum { PG_HOME, PG_MIX, PG_SET, PG_ED, PG_ARR, PG_SAVE, PG_HELP };
+enum { PG_HOME, PG_MIX, PG_SET, PG_ED, PG_ARR, PG_SAVE, PG_HELP };   /* what a page is about */
 #define HELP_MS 5000u                           /* HOME held this long: HELP */
 #define LONG_MS 2000u                           /* a press this long is HOLD */
 #define MSG_MS 1500u
 
 static int32_t clampi(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+/* ---- the pages, by Foundation's page router (framework/page.h). HOME is no page (FM_PAGE_NONE): HOME leaves any.
+ * The short pages: GLO the MIXER (a family of 4: GLO again the next, after the last the first), EDIT the SETTINGS,
+ * SEQ (a tap) the editor, SEL (a tap) the arranger; the button that opened one closes it (the MIXER: HOME). SAVE and
+ * HELP are modal: MINIMALISM opens them (SAVE, HOME held), as Foundation's Credits. A page's performance buttons are the
+ * ones that do something there besides the page buttons; they glow. */
+#define B(x) (1u << (x))
+#define NO_BTN 0xFFu
+enum { PID_MIX1 = 1, PID_MIX2, PID_MIX3, PID_MIX4, PID_SET, PID_ED, PID_ARR, PID_SAVE, PID_HELP, NPID };
+enum { FAM_MIX = 1, FAM_SET, FAM_ED, FAM_ARR, FAM_SAVE, FAM_HELP };
+#define PG_BUTTONS (B(BTN_HOME) | B(BTN_GLO) | B(BTN_EDIT) | B(BTN_SEQ) | B(BTN_SEL) | B(BTN_SAVE))   /* (every page) */
+#define PERF_PLAY (B(BTN_PLAY) | B(BTN_REC) | B(BTN_ARP) | B(BTN_OCT_DOWN) | B(BTN_OCT_UP))
+#define PERF_ED (B(BTN_PLAY) | B(BTN_OCT_DOWN) | B(BTN_OCT_UP) | B(BTN_FX) | B(BTN_ARP))
+static const FmPageDescriptor PAGES[] = {
+    {PID_MIX1, FAM_MIX, BTN_GLO, NO_BTN, FM_PAGE_SHORT, PERF_PLAY},
+    {PID_MIX2, FAM_MIX, BTN_GLO, NO_BTN, FM_PAGE_SHORT, PERF_PLAY},
+    {PID_MIX3, FAM_MIX, BTN_GLO, NO_BTN, FM_PAGE_SHORT, PERF_PLAY},
+    {PID_MIX4, FAM_MIX, BTN_GLO, NO_BTN, FM_PAGE_SHORT, PERF_PLAY},
+    {PID_SET, FAM_SET, BTN_EDIT, BTN_EDIT, FM_PAGE_SHORT, PERF_PLAY},
+    {PID_ED, FAM_ED, BTN_SEQ, BTN_SEQ, FM_PAGE_SHORT, PERF_ED},
+    {PID_ARR, FAM_ARR, BTN_SEL, BTN_SEL, FM_PAGE_SHORT, PERF_PLAY},   /* (OCT- / OCT+ only on a place: ui_perf) */
+    {PID_SAVE, FAM_SAVE, BTN_SAVE, NO_BTN, FM_PAGE_MODAL, 0},
+    {PID_HELP, FAM_HELP, NO_BTN, NO_BTN, FM_PAGE_MODAL, 0},
+};
+#define NPAGES (sizeof PAGES / sizeof PAGES[0])
+static const uint8_t PAGE_KIND[NPID] = {PG_HOME, PG_MIX, PG_MIX, PG_MIX, PG_MIX, PG_SET, PG_ED, PG_ARR, PG_SAVE, PG_HELP};
+static FmPageController ui_pc;
+static uint32_t ui_page(void) { return ui_pc.active_id < NPID ? PAGE_KIND[ui_pc.active_id] : PG_HOME; }
+static uint32_t ui_mix_page(void) { return ui_page() == PG_MIX ? ui_pc.active_id - PID_MIX1 : 0u; }
+static void ui_go(uint8_t id) { ui_pc.active_id = id; }   /* (a modal page, or another page of the MIXER's family) */
+static uint32_t ui_perf(void)                   /* what does something on this page besides the page buttons */
+{
+    return ui_page() == PG_HOME ? PERF_PLAY : fm_page_controller_performance_buttons(&ui_pc, PAGES, NPAGES);
+}
+
+/* ---- the knobs' ranges and defaults, as Foundation's control descriptors (framework/control.h); the ranges that move
+ * with the fragment or the piece (the cursor, a place, a note's room) stay with their code */
+enum { CT_REP_MIN, CT_REP_MAX, CT_SPREAD, CT_TEMPO, CT_LEVEL, CT_VOICE, CT_OCT, CT_ENS, CT_PIECE, CT_VOICES, CT_SLOT,
+       CT_ED_OCT, CT_ED_LEN, CT_ED_VEL, CT_FRAG_LEN, NCT };
+#define CT_ED (FM_CONTROL_EDITABLE)
+static const FmControlDescriptor CTL[NCT] = {
+    {CT_REP_MIN, "FEWEST REPEATS", "", 1, (int32_t)REP_MAX, 8, CT_ED},
+    {CT_REP_MAX, "MOST REPEATS", "", 1, (int32_t)REP_MAX, 20, CT_ED},
+    {CT_SPREAD, "SPREAD", "FRAGMENTS", 1, (int32_t)INC_PMAX - 1, 3, CT_ED},
+    {CT_TEMPO, "TEMPO", "BPM", 40, 240, 120, CT_ED},
+    {CT_LEVEL, "LEVEL", "", 0, 127, 100, CT_ED},
+    {CT_VOICE, "VOICE", "", 0, 15, 0, CT_ED},
+    {CT_OCT, "OCTAVE", "", -3, 3, 0, CT_ED | FM_CONTROL_SIGNED},
+    {CT_ENS, "ENSEMBLE", "", 0, (int32_t)NENS - 1, 0, CT_ED},
+    {CT_PIECE, "PIECE", "", 1, (int32_t)NPIECE, 1, CT_ED},
+    {CT_VOICES, "VOICES", "", 1, 16, 16, CT_ED},
+    {CT_SLOT, "SLOT", "", 0, (int32_t)INC_NUSER - 1, 0, CT_ED},
+    {CT_ED_OCT, "KEY OCTAVE", "", -2, 2, 0, CT_ED | FM_CONTROL_SIGNED},
+    {CT_ED_LEN, "LENGTH", "TICKS", 6, (int32_t)INC_ULEN, (int32_t)INC_EIGHTH, CT_ED},
+    {CT_ED_VEL, "VELOCITY", "", 1, 127, 100, CT_ED},
+    {CT_FRAG_LEN, "FRAGMENT LENGTH", "TICKS", (int32_t)INC_EIGHTH, (int32_t)INC_ULEN, (int32_t)INC_EIGHTH, CT_ED},
+};
+static int32_t ctl(uint32_t id, int32_t v) { return fm_control_clamp(fm_control_find(CTL, NCT, (uint16_t)id), v); }
 
 /* what the main loop and the web app's link share: unsaved settings, pieces, fragments, the last change, the editor's
  * fragment, and a count of the link's changes (the screen draws again) */
@@ -862,19 +968,26 @@ static uint8_t wrap_instr(uint32_t i, int32_t e) { return (uint8_t)(((int32_t)i 
 static void app_main(void)
 {
     uint32_t prev = 0, page = PG_HOME, mix_page = 0, redraw = 1, was_run = 0, w, sel = 0;
-    uint32_t h1_drawn = ~0u, h2_drawn = ~0u, h3_drawn = ~0u, cell_drawn[16], dot_drawn = 0, strip_drawn[4];
-    uint32_t set_drawn = ~0u, t_down[16] = {0}, armed = 0, flash_t[16] = {0}, cnt_seen[16] = {0};
-    uint32_t cc_dirty = 0, cc_t = 0, mix_sig = ~0u, msg_t = 0, msg_n = 0;
-    uint32_t ed_pos = 0, ed_len = INC_EIGHTH, ed_vel = 100, ed_drawn = ~0u, st_drawn = ~0u, ph_drawn = 0;
-    uint32_t seq_used = 0, sel_used = 0, arr_cur = 0, arr_drawn[ARR_COLS * ARR_ROWS], pv_n = 0;
-    uint32_t ml_seen = 0, sv_what = SV_ENS, sv_to[SV_N] = {0, 1, 0, 0, 1, 0}, sv_ret = PG_HOME, sv_drawn = ~0u, ed_ret = PG_HOME, white_mask = 0;
-    uint32_t home_t = 0, home_armed = 0, help_ret = PG_HOME, help_t = 0, help_drawn = ~0u;
+    uint32_t dot_drawn = 0, t_down[16] = {0}, armed = 0, flash_t[16] = {0}, cnt_seen[16] = {0};
+    uint32_t cc_dirty = 0, cc_t = 0, msg_t = 0, msg_n = 0;
+    uint32_t ed_pos = 0, ed_len = (uint32_t)CTL[CT_ED_LEN].initial, ed_vel = (uint32_t)CTL[CT_ED_VEL].initial, ph_drawn = 0;
+    uint32_t seq_used = 0, sel_used = 0, arr_cur = 0, pv_n = 0;
+    uint32_t ml_seen = 0, sv_what = SV_ENS, sv_to[SV_N] = {0, 1, 0, 0, 1, 0}, ed_ret = PG_HOME, white_mask = 0;
+    uint32_t home_t = 0, home_armed = 0, help_t = 0;
+    uint8_t sv_ret = FM_PAGE_NONE, help_ret = FM_PAGE_NONE;   /* (the pages SAVE and HELP go back to) */
     int32_t ed_oct = 0;
     const char *msg = 0;
     static char msg_buf[24];
     static inc_ufrag_t tmp_f;
     static inc_piece_t tmp_p;
+    /* the screen draws only what changed: a Foundation display state (framework/display.h) for each part of it */
+    static FmDisplayState h1_ds, h2_ds, h3_ds, set_ds, mix_ds, ed_ds, st_ds, sv_ds, help_ds, cell_ds[16], strip_ds[4],
+                          arr_ds[ARR_COLS * ARR_ROWS];
     static const uint8_t KN[4] = {ENC_KNOB1, ENC_KNOB2, ENC_KNOB3, ENC_KNOB4};
+    static const uint8_t PG_ORDER[5] = {BTN_SEQ, BTN_SEL, BTN_GLO, BTN_EDIT, BTN_HOME};   /* (as they are taken) */
+    static const uint8_t LED_BTNS[12] = {BTN_HOME, BTN_GLO, BTN_EDIT, BTN_SEQ, BTN_SEL, BTN_SAVE, BTN_PLAY, BTN_REC,
+                                         BTN_OCT_DOWN, BTN_OCT_UP, BTN_FX, BTN_ARP};   /* (ENV, LFO: never lit) */
+    fm_page_controller_init(&ui_pc);
     w = store_load();                           /* (a new FM-1: the DEMO; an older store carried over: to flash, once) */
     dirty = w & 1u; pdirty = w >> 1 & 1u; fdirty = w >> 2 & 1u;
     clk_tempo = set.tempo;
@@ -886,8 +999,7 @@ static void app_main(void)
     aud_instr = cur.instr[0];
     apply_mix();
     inc_reset(0x1C0FFEEu ^ fm1_ms);
-    for (w = 0; w < 16u; w++) { cell_drawn[w] = ~0u; white_mask |= 1u << WHITE[w]; }
-    for (w = 0; w < ARR_COLS * ARR_ROWS; w++) arr_drawn[w] = ~0u;
+    for (w = 0; w < 16u; w++) white_mask |= 1u << WHITE[w];
 
     for (;;) {
         uint32_t b, rel, keys, down, held, sil, run, st, ened, ped, fed, chg = 0, open_ed = 0;
@@ -899,7 +1011,7 @@ static void app_main(void)
             ml_seen = ml_changes;
             if (arr_cur > inc_piece.n) arr_cur = inc_piece.n;
             if (page != PG_HELP && page != PG_SAVE) redraw = 1;
-            else if (page == PG_SAVE) sv_drawn = ~0u;
+            else if (page == PG_SAVE) fm_display_invalidate(&sv_ds);
         }
         platform_poll();
         clock_poll();
@@ -921,35 +1033,44 @@ static void app_main(void)
         held = fm1_in.buttons;
         if (page == PG_HELP) {                  /* HELP: SELECT the next / last; a button: back (and nothing else) */
             static const uint8_t ENCS[6] = {ENC_ALGORITHM, ENC_PRESETS, ENC_KNOB1, ENC_KNOB2, ENC_KNOB3, ENC_KNOB4};
-            if ((e = fm1_enc_take(ENC_SELECT)) != 0) help_t = (uint32_t)(((int32_t)help_t + e % (int32_t)NHELP + (int32_t)NHELP) % (int32_t)NHELP);
+            if ((e = fm1_enc_take(ENC_SELECT)) != 0) help_t = (uint32_t)(((int32_t)help_t + e % (int32_t)NHELP_PAGES + (int32_t)NHELP_PAGES) % (int32_t)NHELP_PAGES);
             for (w = 0; w < 6u; w++) fm1_enc_take(ENCS[w]);
-            if (b) { page = help_ret; redraw = 1; lcd_fill(0, 0, 240, 240, C_BLACK); }
+            if (b) { ui_go(help_ret); page = ui_page(); mix_page = ui_mix_page(); redraw = 1; lcd_fill(0, 0, 240, 240, C_BLACK); }
             b = rel = 0;
             seq_used = sel_used = 1;            /* (a SEQ / SEL held into it: no tap on its release) */
         }
-        if (b & (1u << BTN_HOME)) { home_t = fm1_ms; home_armed = 1; help_ret = page; }
-        if (!(held & (1u << BTN_HOME))) home_armed = 0;
+        if (b & B(BTN_HOME)) { home_t = fm1_ms; home_armed = 1; help_ret = ui_pc.active_id; }
+        if (!(held & B(BTN_HOME))) home_armed = 0;
         if (home_armed && fm1_ms - home_t >= HELP_MS) {   /* HOME held: the help for the page it was pressed on */
             static const uint8_t TOPIC[6] = {0, 1, 5, 3, 2, 4};   /* PG_HOME, MIX, SET, ED, ARR, SAVE */
+            uint32_t k = help_ret < NPID ? PAGE_KIND[help_ret] : PG_HOME;
             home_armed = 0;
-            help_t = help_ret < 6u ? TOPIC[help_ret] : 0u;
+            help_t = k < 6u ? TOPIC[k] : 0u;
+            ui_go(PID_HELP);
             page = PG_HELP;
-            help_drawn = ~0u;
+            fm_display_invalidate(&help_ds);
         }
-        if (b & (1u << BTN_SEQ)) seq_used = 0;
-        if (b & (1u << BTN_SEL)) sel_used = 0;
-        if (rel & (1u << BTN_SEQ) && !seq_used) {
-            if (page == PG_ED) page = ed_ret;
-            else { open_ed = 1 + (page == PG_ARR); page = PG_ED; }
-            redraw = 1;
+        if (b & B(BTN_SEQ)) seq_used = 0;
+        if (b & B(BTN_SEL)) sel_used = 0;
+        {   /* the page buttons as MINIMALISM takes them: SEQ and SEL on a tap (not when they were held with a key), GLO,
+             * EDIT and HOME on the press; one by one, in that order, through the router */
+            uint32_t taps = (rel & B(BTN_SEQ) && !seq_used ? B(BTN_SEQ) : 0u) | (rel & B(BTN_SEL) && !sel_used ? B(BTN_SEL) : 0u) |
+                            (b & (B(BTN_GLO) | B(BTN_EDIT) | B(BTN_HOME)));
+            for (w = 0; w < 5u && taps; w++) {
+                uint32_t btn = PG_ORDER[w];
+                if (!(taps & B(btn))) continue;
+                redraw = 1;
+                if (btn == BTN_HOME) { fm_page_controller_exit(&ui_pc); continue; }   /* HOME: out of any page */
+                if (fm_page_controller_exit_if_pressed(&ui_pc, PAGES, NPAGES, B(btn))) {   /* its own button: closed */
+                    if (btn == BTN_SEQ && ed_ret == PG_ARR) ui_go(PID_ARR);   /* (the editor: back where it came from) */
+                    continue;
+                }
+                if (btn == BTN_SEQ) open_ed = 1 + (ui_page() == PG_ARR);
+                fm_page_controller_select(&ui_pc, PAGES, NPAGES, (uint8_t)btn);   /* (GLO on the MIXER: its next page) */
+            }
+            page = ui_page();
+            mix_page = ui_mix_page();
         }
-        if (rel & (1u << BTN_SEL) && !sel_used) { page = page == PG_ARR ? PG_HOME : PG_ARR; redraw = 1; }
-        if (b & (1u << BTN_GLO)) {              /* the mixer; again: its next page */
-            if (page == PG_MIX) mix_page = (mix_page + 1u) & 3u; else { page = PG_MIX; mix_page = 0; }
-            redraw = 1;
-        }
-        if (b & (1u << BTN_EDIT)) { page = page == PG_SET ? PG_HOME : PG_SET; redraw = 1; }
-        if (b & (1u << BTN_HOME)) { page = PG_HOME; redraw = 1; }
         if (open_ed) {                          /* the editor opens on: the arranger's place (+: a new one), or the
                                                  * selected voice's fragment; unsaved edits stay */
             frag_get(ed_src, &tmp_f);
@@ -987,7 +1108,7 @@ static void app_main(void)
                 dirty = 1;
                 msg = msg_buf; msg_t = fm1_ms; msg_n++;
                 t_change = fm1_ms;
-                page = sv_ret;
+                ui_go(sv_ret); page = ui_page(); mix_page = ui_mix_page();
             } else if (page == PG_SAVE) {       /* again: write it (to flash once stopped and quiet) */
                 char *p = put(msg_buf, "SAVED ");
                 if (sv_what == SV_ENS) {
@@ -1012,17 +1133,18 @@ static void app_main(void)
                 if (run) put(p, " AT STOP");
                 msg = msg_buf; msg_t = fm1_ms; msg_n++;
                 t_change = fm1_ms;
-                page = sv_ret;
+                ui_go(sv_ret); page = ui_page(); mix_page = ui_mix_page();
             } else {                            /* what the page is about, to its own slot (a protected one: the
                                                  * first free) */
-                sv_ret = page;
+                sv_ret = ui_pc.active_id;
                 sv_what = page == PG_ED ? SV_FRAG : page == PG_ARR ? SV_PIECE : SV_ENS;
                 sv_to[0] = set.ens;
                 sv_to[1] = set.piece;
                 sv_to[2] = (ed_src >= INC_ID_USER && ed_src < INC_ID_EDIT ? ed_src : frag_first_empty()) - INC_ID_USER;
                 sv_to[LD_ENS] = set.ens; sv_to[LD_PIECE] = set.piece; sv_to[LD_FRAG] = ed_src;
+                ui_go(PID_SAVE);
                 page = PG_SAVE;
-                sv_drawn = ~0u;
+                fm_display_invalidate(&sv_ds);
             }
             redraw = 1;
         }
@@ -1055,8 +1177,8 @@ static void app_main(void)
         /* OCT- / OCT+ and the other page buttons */
         if (page == PG_ED) {
             int i = frag_at(&inc_edit, ed_pos);
-            if (b & (1u << BTN_OCT_DOWN)) ed_oct = clampi(ed_oct - 1, -2, 2);
-            if (b & (1u << BTN_OCT_UP)) ed_oct = clampi(ed_oct + 1, -2, 2);
+            if (b & (1u << BTN_OCT_DOWN)) ed_oct = ctl(CT_ED_OCT, ed_oct - 1);
+            if (b & (1u << BTN_OCT_UP)) ed_oct = ctl(CT_ED_OCT, ed_oct + 1);
             if (b & (1u << BTN_FX) && i >= 0) frag_del(&inc_edit, (uint32_t)i);   /* FX: the note out */
             if (b & (1u << BTN_ARP)) ed_pos = (ed_pos + ed_len) % inc_edit.len;   /* ARP: a rest */
         } else if (page == PG_ARR) {
@@ -1072,13 +1194,13 @@ static void app_main(void)
                 piece_changed();
             }
         } else if (page != PG_SAVE) {
-            if (b & (1u << BTN_OCT_DOWN)) cur.oct[sel] = (int8_t)clampi(cur.oct[sel] - 1, -3, 3);
-            if (b & (1u << BTN_OCT_UP)) cur.oct[sel] = (int8_t)clampi(cur.oct[sel] + 1, -3, 3);
+            if (b & (1u << BTN_OCT_DOWN)) cur.oct[sel] = (int8_t)ctl(CT_OCT, cur.oct[sel] - 1);
+            if (b & (1u << BTN_OCT_UP)) cur.oct[sel] = (int8_t)ctl(CT_OCT, cur.oct[sel] + 1);
         }
 
         /* the encoders */
         if ((e = fm1_enc_take(ENC_PRESETS)) != 0) {
-            uint32_t np = (uint32_t)clampi((int32_t)set.ens + e, 0, (int32_t)NENS - 1);
+            uint32_t np = (uint32_t)ctl(CT_ENS, (int32_t)set.ens + e);
             if (np != set.ens) {                /* another ensemble: as saved (the edits are let go) */
                 set.ens = (uint8_t)np;
                 cur = set.e[np];
@@ -1096,8 +1218,8 @@ static void app_main(void)
             } else if (page == PG_SAVE) {
                 sv_what = (uint32_t)clampi((int32_t)sv_what + e, SV_ENS, SV_N - 1);   /* SAVE's 3, then LOAD's */
             } else {
-                sel = (uint32_t)clampi((int32_t)sel + e, 0, 15);
-                if (page == PG_MIX && sel / 4u != mix_page) { mix_page = sel / 4u; redraw = 1; }
+                sel = (uint32_t)ctl(CT_VOICE, (int32_t)sel + e);
+                if (page == PG_MIX && sel / 4u != mix_page) { ui_go((uint8_t)(PID_MIX1 + sel / 4u)); mix_page = sel / 4u; redraw = 1; }
             }
         }
         if ((e = fm1_enc_take(ENC_ALGORITHM)) != 0) {
@@ -1110,11 +1232,11 @@ static void app_main(void)
                 }
                 piece_changed();
             } else if (page == PG_SAVE) {
-                if (sv_what == SV_ENS) sv_to[0] = (uint32_t)clampi((int32_t)sv_to[0] + e, 0, (int32_t)NENS - 1);
-                else if (sv_what == SV_PIECE) sv_to[1] = (uint32_t)clampi((int32_t)sv_to[1] + e, 1, (int32_t)NPIECE);
-                else if (sv_what == SV_FRAG) sv_to[2] = (uint32_t)clampi((int32_t)sv_to[2] + e, 0, (int32_t)INC_NUSER - 1);
-                else if (sv_what == LD_ENS) sv_to[LD_ENS] = (uint32_t)clampi((int32_t)sv_to[LD_ENS] + e, 0, (int32_t)NENS - 1);
-                else if (sv_what == LD_PIECE) sv_to[LD_PIECE] = (uint32_t)clampi((int32_t)sv_to[LD_PIECE] + e, 1, (int32_t)NPIECE);
+                if (sv_what == SV_ENS) sv_to[0] = (uint32_t)ctl(CT_ENS, (int32_t)sv_to[0] + e);
+                else if (sv_what == SV_PIECE) sv_to[1] = (uint32_t)ctl(CT_PIECE, (int32_t)sv_to[1] + e);
+                else if (sv_what == SV_FRAG) sv_to[2] = (uint32_t)ctl(CT_SLOT, (int32_t)sv_to[2] + e);
+                else if (sv_what == LD_ENS) sv_to[LD_ENS] = (uint32_t)ctl(CT_ENS, (int32_t)sv_to[LD_ENS] + e);
+                else if (sv_what == LD_PIECE) sv_to[LD_PIECE] = (uint32_t)ctl(CT_PIECE, (int32_t)sv_to[LD_PIECE] + e);
                 else sv_to[LD_FRAG] = pool_step(sv_to[LD_FRAG], e, 1);   /* (the fragments there are) */
             } else cur.instr[sel] = wrap_instr(cur.instr[sel], e);
         }
@@ -1122,22 +1244,22 @@ static void app_main(void)
         /* the knobs: per page */
         if (page == PG_HOME) {
             if ((e = fm1_enc_take(ENC_KNOB1)) != 0) {
-                set.rep_min = (uint8_t)clampi((int32_t)set.rep_min + e, 1, (int32_t)REP_MAX);
+                set.rep_min = (uint8_t)ctl(CT_REP_MIN, (int32_t)set.rep_min + e);
                 if (set.rep_max < set.rep_min) set.rep_max = set.rep_min;
                 chg = 1;
             }
             if ((e = fm1_enc_take(ENC_KNOB2)) != 0) {
-                set.rep_max = (uint8_t)clampi((int32_t)set.rep_max + e, 1, (int32_t)REP_MAX);
+                set.rep_max = (uint8_t)ctl(CT_REP_MAX, (int32_t)set.rep_max + e);
                 if (set.rep_min > set.rep_max) set.rep_min = set.rep_max;
                 chg = 1;
             }
-            if ((e = fm1_enc_take(ENC_KNOB3)) != 0) { set.spread = (uint8_t)clampi((int32_t)set.spread + e, 1, (int32_t)INC_PMAX - 1); chg = 1; }
-            if ((e = fm1_enc_take(ENC_KNOB4)) != 0) { set.tempo = (uint8_t)clampi((int32_t)set.tempo + e, 40, 240); clk_tempo = set.tempo; chg = 1; }
+            if ((e = fm1_enc_take(ENC_KNOB3)) != 0) { set.spread = (uint8_t)ctl(CT_SPREAD, (int32_t)set.spread + e); chg = 1; }
+            if ((e = fm1_enc_take(ENC_KNOB4)) != 0) { set.tempo = (uint8_t)ctl(CT_TEMPO, (int32_t)set.tempo + e); clk_tempo = set.tempo; chg = 1; }
         } else if (page == PG_MIX) {
             for (w = 0; w < 4u; w++)
                 if ((e = fm1_enc_take(KN[w])) != 0) {
                     uint32_t p = mix_page * 4u + w;
-                    cur.level[p] = (uint8_t)clampi((int32_t)cur.level[p] + 2 * e, 0, 127);
+                    cur.level[p] = (uint8_t)ctl(CT_LEVEL, (int32_t)cur.level[p] + 2 * e);
                     cc_dirty |= 1u << p;
                 }
         } else if (page == PG_ED) {
@@ -1145,7 +1267,7 @@ static void app_main(void)
             if ((e = fm1_enc_take(ENC_KNOB1)) != 0)   /* the cursor, in 16ths */
                 ed_pos = (uint32_t)clampi((int32_t)ed_pos + 6 * e, 0, (int32_t)inc_edit.len - 6);
             if ((e = fm1_enc_take(ENC_KNOB2)) != 0) {   /* the length (of the note there too) */
-                ed_len = (uint32_t)clampi((int32_t)ed_len + 6 * e, 6, (int32_t)INC_ULEN);
+                ed_len = (uint32_t)ctl(CT_ED_LEN, (int32_t)ed_len + 6 * e);
                 if (i >= 0) {
                     uint32_t d = (uint32_t)clampi((int32_t)inc_edit.ev[i].dur + 6 * e, 1, (int32_t)frag_room(&inc_edit, (uint32_t)i));
                     inc_edit.ev[i].dur = (uint16_t)d;
@@ -1153,16 +1275,16 @@ static void app_main(void)
                 }
             }
             if ((e = fm1_enc_take(ENC_KNOB3)) != 0) {   /* the velocity (of the note there too) */
-                ed_vel = (uint32_t)clampi((int32_t)ed_vel + 4 * e, 1, 127);
+                ed_vel = (uint32_t)ctl(CT_ED_VEL, (int32_t)ed_vel + 4 * e);
                 if (i >= 0) inc_edit.ev[i].vel = (uint8_t)ed_vel;
             }
             if ((e = fm1_enc_take(ENC_KNOB4)) != 0) {   /* the fragment's length, in eighths */
-                frag_set_len(&inc_edit, (uint32_t)clampi((int32_t)inc_edit.len + (int32_t)INC_EIGHTH * e, (int32_t)INC_EIGHTH, (int32_t)INC_ULEN));
+                frag_set_len(&inc_edit, (uint32_t)ctl(CT_FRAG_LEN, (int32_t)inc_edit.len + (int32_t)INC_EIGHTH * e));
                 if (ed_pos >= inc_edit.len) ed_pos = inc_edit.len - 6u;
             }
         } else if (page == PG_ARR) {
             if ((e = fm1_enc_take(ENC_KNOB1)) != 0) {   /* the piece (its edits let go), from the top */
-                uint32_t k = (uint32_t)clampi((int32_t)set.piece + e, 1, (int32_t)NPIECE);
+                uint32_t k = (uint32_t)ctl(CT_PIECE, (int32_t)set.piece + e);
                 if (k != set.piece) {
                     set.piece = (uint8_t)k;
                     piece_get(k, &inc_piece);
@@ -1173,11 +1295,11 @@ static void app_main(void)
                 }
             }
             if ((e = fm1_enc_take(ENC_KNOB2)) != 0) {
-                inc_piece.voices = (uint8_t)clampi((int32_t)inc_piece.voices + e, 1, 16);
+                inc_piece.voices = (uint8_t)ctl(CT_VOICES, (int32_t)inc_piece.voices + e);
                 piece_changed();
             }
             fm1_enc_take(ENC_KNOB3);
-            if ((e = fm1_enc_take(ENC_KNOB4)) != 0) { set.tempo = (uint8_t)clampi((int32_t)set.tempo + e, 40, 240); clk_tempo = set.tempo; chg = 1; }
+            if ((e = fm1_enc_take(ENC_KNOB4)) != 0) { set.tempo = (uint8_t)ctl(CT_TEMPO, (int32_t)set.tempo + e); clk_tempo = set.tempo; chg = 1; }
         } else if (page == PG_SAVE) {
             for (w = 0; w < 4u; w++) fm1_enc_take(KN[w]);
         } else {
@@ -1189,7 +1311,7 @@ static void app_main(void)
                 set.ending = END_ORDER[clampi(o + (e > 0 ? 1 : -1), 0, 2)];
                 chg = 1;
             }
-            if (chg) set_drawn = ~0u;
+            if (chg) fm_display_invalidate(&set_ds);
         }
         if (chg) { dirty = 1; t_change = fm1_ms; }
 
@@ -1277,58 +1399,62 @@ static void app_main(void)
 #if BOARD_SMK37
         padled_flush();
 #endif
-        fm1_led_key(BTN_GLO, page == PG_MIX);
-        fm1_led_key(BTN_EDIT, page == PG_SET);
-        fm1_led_key(BTN_SEQ, page == PG_ED);
-        fm1_led_key(BTN_SEL, page == PG_ARR);
-        fm1_led_key(BTN_SAVE, ened || ped || fed || page == PG_SAVE);
-        fm1_led_key(BTN_OCT_DOWN, page == PG_ED ? ed_oct < 0 : page == PG_ARR ? arr_cur < inc_piece.n : cur.oct[sel] < 0);
-        fm1_led_key(BTN_OCT_UP, page == PG_ED ? ed_oct > 0 : page == PG_ARR ? arr_cur < inc_piece.n : cur.oct[sel] > 0);
-        {
+        {   /* the buttons, by Foundation's LED compositor (framework/led.h): lit while it is on (the page's own button,
+             * SAVE with edits, OCT- / OCT+ off 0, PLAY on the beat, ARP playing the piece through), and every other
+             * one that does something on this page glows (the page buttons, the page's performance buttons) */
             static uint32_t beat_seen, beat_t;
+            FmLedFrame lf;
+            uint32_t on = 0, fn = PG_BUTTONS | ui_perf();
+            int32_t od = page == PG_ED ? ed_oct : page == PG_ARR ? (arr_cur < inc_piece.n ? -1 : 0) : cur.oct[sel];
+            int32_t ou = page == PG_ED ? ed_oct : page == PG_ARR ? (arr_cur < inc_piece.n ? 1 : 0) : cur.oct[sel];
+            if (page == PG_ARR && arr_cur >= inc_piece.n) fn &= ~(B(BTN_OCT_DOWN) | B(BTN_OCT_UP));   /* (+: nothing to take out) */
             if (clk_ui_beat != beat_seen) { beat_seen = clk_ui_beat; beat_t = fm1_ms; }
-            fm1_led_key(BTN_PLAY, run && fm1_ms - beat_t > 90u);
-        }
-        {   /* every button that does something on this page glows (lit above: on top); ENV, LFO: never */
-            static const uint8_t ALL[12] = {BTN_HOME, BTN_GLO, BTN_EDIT, BTN_SEQ, BTN_SEL, BTN_SAVE, BTN_PLAY, BTN_REC,
-                                            BTN_OCT_DOWN, BTN_OCT_UP, BTN_FX, BTN_ARP};
-            uint32_t fn = 1u << BTN_HOME | 1u << BTN_GLO | 1u << BTN_EDIT | 1u << BTN_SEQ | 1u << BTN_SEL | 1u << BTN_SAVE;
-            if (page == PG_ED) fn |= 1u << BTN_PLAY | 1u << BTN_OCT_DOWN | 1u << BTN_OCT_UP | 1u << BTN_FX | 1u << BTN_ARP;
-            else if (page == PG_ARR) fn |= 1u << BTN_PLAY | 1u << BTN_REC | 1u << BTN_ARP | (arr_cur < inc_piece.n ? 1u << BTN_OCT_DOWN | 1u << BTN_OCT_UP : 0u);
-            else if (page != PG_SAVE && page != PG_HELP) fn |= 1u << BTN_PLAY | 1u << BTN_REC | 1u << BTN_ARP | 1u << BTN_OCT_DOWN | 1u << BTN_OCT_UP;
-            if (page != PG_ED) fm1_led_key(BTN_ARP, inc_through != 0u);
-            for (w = 0; w < 12u; w++) fm1_led_key_glow(ALL[w], (int)(fn >> ALL[w] & 1u));
+            if (ened || ped || fed) on |= B(BTN_SAVE);
+            if (od < 0) on |= B(BTN_OCT_DOWN);
+            if (ou > 0) on |= B(BTN_OCT_UP);
+            if (run && fm1_ms - beat_t > 90u) on |= B(BTN_PLAY);
+            if (page != PG_ED && inc_through) on |= B(BTN_ARP);
+            on = fm_page_controller_led_buttons(&ui_pc, PAGES, NPAGES, on);
+            fm_led_compose(&lf, fn | on, 0u, on, 0u, 0u, 1);
+            for (w = 0; w < 12u; w++) {
+                fm1_led_key(LED_BTNS[w], (int)(lf.bright_buttons >> LED_BTNS[w] & 1u));
+                fm1_led_key_glow(LED_BTNS[w], (int)(lf.dim_buttons >> LED_BTNS[w] & 1u));
+            }
         }
 
         /* the screen: only what changed */
         if (redraw) {
             redraw = 0;
             lcd_fill(0, GRID_Y, 240, 240u - GRID_Y, C_BLACK);
-            h1_drawn = h2_drawn = h3_drawn = set_drawn = mix_sig = ed_drawn = st_drawn = sv_drawn = help_drawn = ~0u; dot_drawn = 0; ph_drawn = 0;
-            for (w = 0; w < 16u; w++) cell_drawn[w] = ~0u;
-            for (w = 0; w < 4u; w++) strip_drawn[w] = ~0u;
-            for (w = 0; w < ARR_COLS * ARR_ROWS; w++) arr_drawn[w] = ~0u;
+            {
+                FmDisplayState *all[] = {&h1_ds, &h2_ds, &h3_ds, &set_ds, &mix_ds, &ed_ds, &st_ds, &sv_ds, &help_ds};
+                for (w = 0; w < sizeof all / sizeof all[0]; w++) fm_display_invalidate(all[w]);
+            }
+            for (w = 0; w < 16u; w++) fm_display_invalidate(&cell_ds[w]);
+            for (w = 0; w < 4u; w++) fm_display_invalidate(&strip_ds[w]);
+            for (w = 0; w < ARR_COLS * ARR_ROWS; w++) fm_display_invalidate(&arr_ds[w]);
+            dot_drawn = 0; ph_drawn = 0;
             if (page == PG_ARR) draw_text_box(0, 223, 240, &FONT_S, "K1 PIECE K2 VOICES  OCT-+", C_OFF, 1);
         }
         if (page == PG_HELP) {
-            if (help_drawn != help_t) { help_drawn = help_t; draw_help(help_t); }
+            if (fm_display_should_redraw(&help_ds, help_t)) draw_help(help_t);
             goto drawn;
         }
         st = run | (uint32_t)clk_ext() << 1 | inc_finished << 2 | ped << 3 | (uint32_t)set.piece << 4 | clock_bpm10() << 8;
-        if (st != h1_drawn) { h1_drawn = st; draw_head1(run, (uint32_t)clk_ext(), clock_bpm10(), inc_finished, ped); }
+        if (fm_display_should_redraw(&h1_ds, st)) { draw_head1(run, (uint32_t)clk_ext(), clock_bpm10(), inc_finished, ped); }
         st = set.ens | ened << 3 | (uint32_t)set.rep_min << 4 | (uint32_t)set.rep_max << 11 | (uint32_t)set.spread << 18 |
              (msg_n & 0x3Fu) << 25 | (msg != 0) << 31;
-        if (st != h2_drawn) { h2_drawn = st; draw_head2(ened, msg); }
+        if (fm_display_should_redraw(&h2_ds, st)) { draw_head2(ened, msg); }
         if (page == PG_ED) {
             st = 1u << 31 | ed_src | (uint32_t)aud_instr << 7 | fed << 12 | (uint32_t)inc_edit.len << 13;
-            if (st != h3_drawn) { h3_drawn = st; draw_head3_ed(ed_src, aud_instr, fed, inc_edit.len); }
+            if (fm_display_should_redraw(&h3_ds, st)) { draw_head3_ed(ed_src, aud_instr, fed, inc_edit.len); }
         } else if (page == PG_ARR) {
             st = 1u << 30 | inc_piece.n | (uint32_t)inc_piece.voices << 8;
-            if (st != h3_drawn) { h3_drawn = st; draw_head3_arr(inc_piece.n, inc_piece.voices); }
+            if (fm_display_should_redraw(&h3_ds, st)) { draw_head3_arr(inc_piece.n, inc_piece.voices); }
         } else if (page != PG_SAVE) {
             st = sel | (uint32_t)cur.instr[sel] << 4 | (uint32_t)(cur.oct[sel] + 3) << 9;
-            if (st != h3_drawn) { h3_drawn = st; draw_head3(sel); }
-        } else if (h3_drawn != 0xFFFFFFFEu) { h3_drawn = 0xFFFFFFFEu; draw_line(42, "", C_TXT, "", C_TXT); }   /* (SAVE: blank) */
+            if (fm_display_should_redraw(&h3_ds, st)) { draw_head3(sel); }
+        } else if (fm_display_should_redraw(&h3_ds, 0xFFFFFFFEu)) { draw_line(42, "", C_TXT, "", C_TXT); }   /* (SAVE: blank) */
         if (page == PG_HOME) {
             uint32_t dots = 0, fresh = inc_reset_req != inc_reset_seen;   /* (from the top, not yet begun: all wait) */
             for (w = 0; w < 16u; w++) {
@@ -1337,8 +1463,7 @@ static void app_main(void)
                 uint32_t state = !fresh ? inc_state[w] : w < inc_piece.voices && inc_piece.n ? (uint32_t)INC_WAIT : (uint32_t)INC_DONE;
                 uint32_t sig = idx | state << 6 | (uint32_t)inc_hold[w] << 8 | (sil >> w & 1u) << 9 |
                                pend << 10 | (uint32_t)(w == sel) << 11 | id << 12 | (uint32_t)inc_piece.n << 19;
-                if (sig != cell_drawn[w]) {
-                    cell_drawn[w] = sig;
+                if (fm_display_should_redraw(&cell_ds[w], sig)) {
                     draw_cell(w, id, idx, inc_piece.n, state, inc_hold[w], sil >> w & 1u, pend, w == sel);
                     dot_drawn &= ~(1u << w);
                 }
@@ -1348,20 +1473,20 @@ static void app_main(void)
                 if ((dots ^ dot_drawn) >> w & 1u) draw_dot(w, dots >> w & 1u);
             dot_drawn = dots;
         } else if (page == PG_MIX) {
-            if (mix_sig != mix_page) { mix_sig = mix_page; draw_mix_title(mix_page); }
+            if (fm_display_should_redraw(&mix_ds, mix_page)) draw_mix_title(mix_page);
             for (w = 0; w < 4u; w++) {
                 uint32_t p = mix_page * 4u + w;
                 uint32_t sig = p | (uint32_t)cur.level[p] << 4 | (sil >> p & 1u) << 11 | (cur.mute >> p & 1u) << 12 |
                                (cur.solo >> p & 1u) << 13 | (uint32_t)(p == sel) << 14 | (uint32_t)cur.instr[p] << 15;
-                if (sig != strip_drawn[w]) { strip_drawn[w] = sig; draw_strip(w, p, p == sel); }
+                if (fm_display_should_redraw(&strip_ds[w], sig)) { draw_strip(w, p, p == sel); }
             }
         } else if (page == PG_ED) {
             uint32_t x = 0, lo = (uint32_t)((int32_t)KEY_LO + 12 * ed_oct - 2);   /* (the keys and a little more) */
             uint32_t h = frag_hash(&inc_edit) ^ (ed_pos * 2654435761u) ^ (ed_len << 20) ^ ((uint32_t)(ed_oct + 3) << 28);
             int i = frag_at(&inc_edit, ed_pos);
-            if (h != ed_drawn) { ed_drawn = h; draw_roll(&inc_edit, lo, ed_pos, ed_len); ph_drawn = ~0u; }
+            if (fm_display_should_redraw(&ed_ds, h)) { draw_roll(&inc_edit, lo, ed_pos, ed_len); ph_drawn = ~0u; }
             st = ed_pos | (i >= 0 ? inc_edit.ev[i].dur : ed_len) << 10 | (i >= 0 ? inc_edit.ev[i].vel : ed_vel) << 20 | (uint32_t)(ed_oct + 3) << 28;
-            if (st != st_drawn) { st_drawn = st; draw_ed_status(ed_pos, i >= 0 ? inc_edit.ev[i].dur : ed_len, i >= 0 ? inc_edit.ev[i].vel : ed_vel, ed_oct); }
+            if (fm_display_should_redraw(&st_ds, st)) { draw_ed_status(ed_pos, i >= 0 ? inc_edit.ev[i].dur : ed_len, i >= 0 ? inc_edit.ev[i].vel : ed_vel, ed_oct); }
             if (inc_audition && run) {          /* (the playhead: a pass of the fragment fills the strip) */
                 uint32_t len = inc_edit.len ? inc_edit.len : INC_EIGHTH;
                 x = (inc_aud_pos + 1u) * ROLL_W / len;
@@ -1378,14 +1503,14 @@ static void app_main(void)
                 uint32_t sig;
                 for (q = 0, occ = 0; kind == 0u && q < 16u; q++) occ |= inc_state[q] == INC_PLAY && inc_frag[q] == idx;
                 sig = id | kind << 9 | curs << 11 | occ << 12 | idx << 13;
-                if (sig != arr_drawn[s]) { arr_drawn[s] = sig; draw_arr_cell(s, idx, id, kind, curs, occ); }
+                if (fm_display_should_redraw(&arr_ds[s], sig)) { draw_arr_cell(s, idx, id, kind, curs, occ); }
             }
         } else if (page == PG_SAVE) {
             uint32_t sig = sv_what | sv_to[sv_what] << 3 | fed << 10 | ped << 11 | ened << 12;
-            if (sig != sv_drawn) { sv_drawn = sig; draw_save(sv_what, sv_to[sv_what], ed_src, fed, ped, ened); }
+            if (fm_display_should_redraw(&sv_ds, sig)) { draw_save(sv_what, sv_to[sv_what], ed_src, fed, ped, ened); }
         } else {
             uint32_t sig = set.pulse | set.autoadv << 1 | set.sync_int << 2 | (uint32_t)set.ending << 3 | (isr_us_max / 50u) << 5;
-            if (sig != set_drawn) { set_drawn = sig; draw_settings(); }
+            if (fm_display_should_redraw(&set_ds, sig)) draw_settings();
         }
 
     drawn:

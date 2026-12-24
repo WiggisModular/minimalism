@@ -15,12 +15,13 @@ complete source under the same licence too.
 | From OberVave: the storage (blobs, slots), `LCD_IDLE`, the SMK-37 wiring of `platform.c`, `store.h`, the pad event queue in `smk_input.h`, `tests/smk_flash_test.c`, `tests/run_tests.sh`, the CI workflow | Copyright (C) 2026 zvenson |
 | From OberVave (0.6): `firmware/src/kit_clock.h` (the MIDI clock lock), `kit_midi.h`, `kit_backup.h`, `kit_link.h`, `kit_mirror.h` and the mirror hooks in `lcd.c`, `MIDI_RT_HOOK` in `usb.c` and `midi_uart.c`; `tests/clock_sync_test.py`, `tests/backup_test.c` | Copyright (C) 2026 zvenson; the backup asked for by dmochen (zvenson/obervave#15) |
 | The wiring `platform.c`, the host mode `tests/`, the docs in `docs/` (Dinghy's app `dinghy.c`, from which `minimalism.c` started) | zvenson |
-| MINIMALISM: `firmware/src/minimalism.c`, `inc_engine.h`, `inc_voice.h`, `inc_tables.h`, `ml_link.h`, the web app `web/minimalism.html` (but for In C's score in it, below), `tools/gen_inc.py`, `tools/score_fmt.py`, `tools/inc_score.py`, the DEMO piece, `tests/inc_engine_test.c`, `tests/ml_link_test.c`, `tests/web_test.mjs`, `tests/sound_tour.c`, `tests/scripts/inc.txt`, `assets/logo.svg` | the MINIMALISM authors, GPL-3.0-only |
+| MINIMALISM: `firmware/src/minimalism.c`, `inc_engine.h`, `inc_voice.h`, `inc_tables.h`, `ml_link.h`, the web app `web/minimalism.html` (but for In C's score in it, below), `tools/gen_inc.py`, `tools/score_fmt.py`, `tools/inc_score.py`, the DEMO piece, `tests/inc_engine_test.c`, `tests/ml_link_test.c`, `tests/web_test.mjs`, `tests/sound_tour.c`, `tests/scripts/inc.txt`, `tests/scripts/pages.txt`, `foundation.snapshot`, `docs/foundation-conformance.md`, `assets/logo.svg` | the MINIMALISM authors, GPL-3.0-only |
 
 ## Third-party material
 
 | What | Licence | Where |
 | --- | --- | --- |
+| Foundation's framework: `framework/` (every file in it, unchanged: the UI services MINIMALISM's UI is built on, the others, their tests), from [Foundation](https://github.com/BridgeTech-Agent-Lab/foundation) `foundation-v1.0.8` (commit `a091f8d`, recorded in `foundation.snapshot`; what is used: `docs/foundation-conformance.md`), BridgeTech Agent Lab | MPL-2.0 (its files carry no "Incompatible With Secondary Licenses" notice, so they go into this GPL-3.0 firmware; the files themselves stay MPL-2.0, and a change to one of them is made available under MPL-2.0) | `framework/LICENSE` |
 | The screen mirror: `firmware/src/screen_mirror/` (`screen_mirror.c`, `.h`), Copyright (c) 2026 Patrick F. Kellogg, for his [FM-1 Mirror](https://github.com/pfkellogg/fm1-mirror) app | MIT | `firmware/src/screen_mirror/LICENSE` |
 | *In C* (1964) by Terry Riley: the 53 fragments, transcribed into the web app, `web/minimalism.html` (its `in-c-score` block, the only copy in this tree; the firmware has none), after [teropa/in-c](https://github.com/teropa/in-c) `src/score.json` (Copyright (c) Tero Parviainen) | the transcription ISC; the composition is Terry Riley's | <https://github.com/teropa/in-c/blob/master/LICENSE.md> |
 | Terminus font 8x16 (ter-u16n), rendered into `firmware/gen/felucca_font.h` | SIL OFL 1.1 | `assets/fonts/Terminus-LICENSE.txt` |
@@ -32,5 +33,6 @@ complete source under the same licence too.
 
 ## Trademarks
 
+"Foundation" is BridgeTech Agent Lab's; MINIMALISM uses its framework and is not made or endorsed by its authors.
 "Felucca" and "Hügelton Instruments" are names of Hügelton Instruments; "M-VAVE", "FM-1", "SMK-37" and "MKE-P37"
 belong to their owners. MINIMALISM and Dinghy are not made or endorsed by them.

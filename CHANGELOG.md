@@ -8,6 +8,13 @@ follows below its own heading.
 **MINIMALISM, first version** (called IN C while it was being made). Minimal music by the rules of Terry Riley's In C,
 for 16 players and a pulse, on Dinghy 0.6.1.
 
+- **The UI on Foundation's framework** ([Foundation](https://github.com/BridgeTech-Agent-Lab/foundation) `foundation-v1.0.8`,
+  MPL-2.0, in `framework/` as it came; `foundation.snapshot`, `docs/foundation-conformance.md`). The pages go through
+  its page router (the MIXER a family of 4; SAVE and HELP modal). The buttons' lit and glow come from its LED
+  compositor; the screen's redraws use its display signatures; the knobs' ranges are its control descriptors. HELP
+  has a 7th page, CREDITS, from its Credits renderer. Everything else looks, sounds and lights as before, frame for
+  frame on the host. One fix: ARP no longer stays lit in the editor after a play-through. The platform is still
+  Dinghy's. `tests/run_tests.sh` runs Foundation's framework tests and `tests/scripts/pages.txt`.
 - **The web app, `web/minimalism.html`:** one page, in the releases next to the packages. It sends Riley's In C, or
   any MIDI file chopped into fragments (a track's channel; chords to one note; every beat, 1–8 bars or at the rests;
   cuts added by a click), into the FM-1's slots and a piece, over Web MIDI SysEx while it plays, or as a .syx file.

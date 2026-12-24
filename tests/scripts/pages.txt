@@ -1,0 +1,92 @@
+# The pages on the host (tests/run_host.sh tests/scripts/pages.txt): Foundation's page router (framework/page.h) as
+# MINIMALISM uses it. FM-1 ids: btn OCT- 0, OCT+ 1, SEL 3, EDIT 6, GLO 7, HOME 8, SAVE 9, ARP 10, SEQ 11, PLAY 12,
+# REC 13; enc SELECT 0, KNOB1..4 2..5
+500 btn 12
+# EDIT: SETTINGS (two knobs, the ending); EDIT again: home
+2000 btn 6
+2500 enc 2 -1
+2600 enc 3 -1
+2700 enc 5 1
+2800 shot
+3000 btn 6
+# GLO five times: the MIXER's 4 pages, then the first again; SELECT moves its page with the voice
+3500 btn 7
+3700 btn 7
+3900 btn 7
+4100 btn 7
+4300 btn 7
+4400 shot
+4500 enc 0 9
+4600 shot
+4700 enc 0 -6
+# SEL: ARRANGE, again: home, again: ARRANGE; SEQ from there: the editor, SEQ: back to ARRANGE, SEQ: the editor again
+4900 btn 3
+5200 btn 3
+5400 btn 3
+5600 btn 11
+5900 btn 11
+6000 shot
+6200 btn 11
+6500 btn 8
+# SEL and SEQ held with a key mute / solo; let go they are no tap: still home
+6700 btndown 3
+6800 keys 0x10
+6900 keys 0
+7000 btnup 3
+7200 btndown 11
+7300 keys 0x4
+7400 keys 0
+7500 btnup 11
+7600 shot
+# SAVE, then GLO: out to the MIXER; SAVE, SEQ: out to the editor; SAVE from there (FRAGMENT), SELECT: LOAD PIECE
+7700 btn 9
+7900 btn 7
+8200 btn 9
+8400 btn 11
+8700 btn 9
+8900 enc 0 3
+9000 shot
+# SEL: ARRANGE; ARP plays the piece through, ARP again stops it; REC: from the top
+9100 btn 3
+9400 btn 10
+12000 btn 10
+12500 btn 13
+# HELP from every page (HOME held 5 s): the MIXER's; SELECT back past the first: CREDITS (Foundation's Credits page)
+13000 btn 7
+13200 btndown 8
+18400 btnup 8
+18500 shot
+18600 enc 0 -1
+18700 shot
+18800 enc 0 -1
+19000 btndown 11
+19200 btnup 11
+# ARRANGE's, SETTINGS', SAVE's, the editor's
+19400 btn 3
+19600 btndown 8
+24800 btnup 8
+25000 btn 9
+25200 btn 6
+25400 btndown 8
+30600 btnup 8
+30800 btn 8
+31000 btn 9
+31200 btndown 8
+36400 btnup 8
+36600 btn 8
+36800 btn 11
+37000 btndown 8
+42200 btnup 8
+42300 shot
+# the editor: PLAY loops the fragment, SEQ leaves it (and stops it); EDIT, HOME, OCT- / OCT+
+42400 btn 12
+42600 btn 11
+42800 btn 12
+43000 btn 6
+43200 btn 8
+43400 btn 0
+43600 btn 1
+43800 btn 1
+44000 btn 12
+44500 shot
+45000 end
