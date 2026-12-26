@@ -32,6 +32,7 @@ python3 tools/inc_score.py --header build/gen/inc_score.h >/dev/null   # (In C f
 $CC -Ifirmware/src -Ibuild/gen -o "$OUT/inc_engine_test" tests/inc_engine_test.c
 run "the ensemble: whole performances of In C, the spread, HOLD, taps, mute, no stuck notes (inc_engine.h)" "$OUT/inc_engine_test"
 run "the web app (web/minimalism.html): MIDI files, voices, chopping, In C, the SysEx frames" node tests/web_test.mjs
+run "the Vibe's chopper (vibe/minimalism/chop.h) against the web app's, fragment by fragment" node tests/chop_test.mjs
 run "the web app's flasher: install, a cut-off write resumed, wrong model, stock only (a simulated FM-1)" node tests/flasher_test.mjs
 $CC -Ifirmware/src -Ibuild/gen -o "$OUT/ml_link_test" tests/ml_link_test.c
 run "the web app's link (ml_link.h): In C from the web app's frames into U1..U53, HELLO, GET, ranges, overlaps" "$OUT/ml_link_test" "$OUT/in_c.syx"
