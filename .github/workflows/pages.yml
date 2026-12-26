@@ -1,0 +1,71 @@
+# The web app on GitHub Pages (https://wiggismodular.github.io/minimalism/): web/minimalism.html as the site's page, and
+# next to it the newest release's FM-1 package (minimalism.fwsc) with version.json, so the page's firmware section
+# installs it with one button (the browser may not fetch release files from github.com itself: no CORS there).
+# Runs on a push to main that touches the page, after the release workflow (a release it made starts no workflow of
+# its own), and by hand.
+name: pages
+
+on:
+  push:
+    branches: [main]
+    paths: ['web/**', '.github/workflows/pages.yml']
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: The page, and the newest release's FM-1 package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p _site
+          cp web/minimalism.html _site/index.html
+          TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // empty')
+          if [ -n "$TAG" ]; then
+            mkdir -p rel
+            gh release download "$TAG" --dir rel --pattern 'minimalism-[0-9]*.fwsc'
+            PKG=$(ls rel/minimalism-*.fwsc | grep -v smk37 | head -n 1)
+            if [ -n "$PKG" ]; then
+              cp "$PKG" _site/minimalism.fwsc
+              DATE=$(gh release view "$TAG" --json publishedAt --jq '.publishedAt[0:10]')
+              python3 - "$TAG" "$DATE" "$PKG" <<'EOF'
+          import hashlib, json, sys
+          sys.path.insert(0, "tools")
+          import fm1_install
+          tag, date, pkg = sys.argv[1:4]
+          raw = open(pkg, "rb").read()
+          json.dump({"tag": tag, "date": date, "file": pkg.split("/")[-1], "product": fm1_install.product_of(raw),
+                     "sha256": hashlib.sha256(raw).hexdigest()}, open("_site/version.json", "w"))
+          EOF
+              cat _site/version.json
+            fi
+          fi
+          touch _site/.nojekyll
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4

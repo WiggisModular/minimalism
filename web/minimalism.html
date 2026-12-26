@@ -174,6 +174,34 @@ footer a { color: inherit; }
     <div class="bar" style="margin-top:10px"><i id="prog"></i></div>
     <div class="log" id="log" style="margin-top:8px"></div>
   </section>
+
+  <section id="fwSec">
+    <h2>Firmware: install MINIMALISM on the FM-1</h2>
+    <p class="small muted" style="margin-top:0">Installs over USB-MIDI, as M-VAVE's updater does (Felucca's installer). The FM-1 has one firmware
+      slot: keep the cable in and this page open while it writes. If a write is cut off, the FM-1 stays in update mode:
+      press the same button again and it finishes. The official V15 file puts the stock firmware back.</p>
+    <div class="row small">
+      <label><input type="checkbox" id="fwAck"> I understand that a firmware update can go wrong</label>
+      <button id="fwFind">Find FM-1</button>
+    </div>
+    <div class="row" style="margin-top:12px" id="fwLatestRow" hidden>
+      <button class="primary" id="fwLatest">Install MINIMALISM</button>
+      <span class="small muted" id="fwLatestInfo"></span>
+    </div>
+    <div class="row small" style="margin-top:12px">
+      <label class="btn">A package (.fwsc)<input type="file" id="fwFile" accept=".fwsc" hidden></label>
+      <button id="fwInstall">Install it</button>
+      <button id="fwResume">Finish an interrupted write</button>
+      <span class="muted" id="fwFileInfo">e.g. minimalism-0.1.fwsc from the releases</span>
+    </div>
+    <div class="row small" style="margin-top:12px">
+      <label class="btn">The official FM-1.fwsc (V15)<input type="file" id="fwStock" accept=".fwsc" hidden></label>
+      <button id="fwStockBtn">Back to the stock firmware</button>
+      <span class="muted" id="fwStockInfo"></span>
+    </div>
+    <div class="bar" style="margin-top:12px"><i id="fwProg"></i></div>
+    <div class="log" id="fwLog" style="margin-top:8px">Chrome or Edge, over https or from this file; Web MIDI with SysEx.</div>
+  </section>
 </main>
 
 <footer>
@@ -562,6 +590,506 @@ const Core = (() => {
 if (typeof module !== "undefined") module.exports = Core;
 </script>
 
+<script id="flasher">
+/* ---- the FM-1's update over USB-MIDI: Felucca's web installer (fm1ota.js, fm1pkg.js), as Modular-1 carries it, in one
+ * block (no modules: this page is one file). SPDX-License-Identifier: GPL-3.0-only
+ * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments. Changed: the ports probed and the pairing of a
+ * Windows port as tools/fm1_install.py does. tests/flasher_test.mjs runs it against a simulated FM-1. */
+const Flasher = (() => {
+// Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
+//
+// The FM-1 USB-MIDI update protocol over WebMIDI (after tools/fm1_install.py).
+// Step 1: the running firmware (official
+// or Felucca) reads parts of the package and stages the update loader. Step 2:
+// the loader reads the whole image and writes it. Both steps are "the device
+// asks, we answer": cmd 0x30 read requests on the logical image.
+
+const HS_QUERY = [0xF0, 0x00, 0x32, 0x45, 0x00, 0x00, 0x00, 0x40, 0x7F, 0xF7];
+const UPGRADE = [0xF0, 0x22, 0x24, 0x35, 0x7F, 0xF7];
+const MAXDATA = 512;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const IS_OTA = (id) => /^ota-/i.test(id.model);
+const PORT_RE = /fm-1|smk|elite|mke-p37|starry|felucca|sloop|clipper|melodee|fomni|x0x|makkuro|maku|rainbow|snoop|vector|vox|ota|composite|sinco|usb-midi/i;   // never probe other gear (tools/fm1_install.py)
+
+// errors carry a code the pages translate: notfound, model, stopped, noloader, lost, noreturn,
+// mismatch (detail: the identity the device reports), badreq
+function fail(code, msg, detail = "") { const e = new Error(msg); e.code = code; e.detail = detail; return e; }
+
+function pack7(data) {
+  const out = []; let acc = 0, nb = 0;
+  for (const b of data) {
+    acc |= b << nb; nb += 8;
+    while (nb >= 7) { out.push(acc & 0x7F); acc >>>= 7; nb -= 7; }
+  }
+  if (nb) out.push(acc & 0x7F);
+  return out;
+}
+
+function unpack7(s) {
+  const out = []; let acc = 0, nb = 0;
+  for (const b of s) {
+    acc |= (b & 0x7F) << nb; nb += 7;
+    while (nb >= 8) { out.push(acc & 0xFF); acc >>>= 8; nb -= 8; }
+  }
+  return out;
+}
+
+function response(addr, data, fl = 0) {
+  const len = data.length;
+  const body = [0x00, 0x59, 0x30, (len + 8) & 0xFF, ((len + 8) >> 8) & 0xFF, 0, fl,
+    addr & 0xFF, (addr >>> 8) & 0xFF, (addr >>> 16) & 0xFF, (addr >>> 24) & 0xFF,
+    len & 0xFF, (len >> 8) & 0xFF, 0, ...data];
+  let s = 0;
+  for (let i = 6; i < body.length; i++) s += body[i];
+  body.push(~s & 0xFF);
+  return [0xF0, ...pack7(body), 0xF7];
+}
+
+function parseRequest(pkt) {
+  if (pkt[0] !== 0xF0 || pkt[pkt.length - 1] !== 0xF7) return null;
+  const u = unpack7(pkt.slice(1, -1));
+  if (u.length !== 15 || u[0] !== 0 || u[1] !== 0x59 || u[2] !== 0x30) return null;
+  let s = 0;
+  for (let i = 6; i < 14; i++) s += u[i];
+  if ((~s & 0xFF) !== u[14]) return null;
+  return { fl: u[6], addr: (u[7] | (u[8] << 8) | (u[9] << 16) | (u[10] << 24)) >>> 0, len: u[11] | (u[12] << 8) | (u[13] << 16) };
+}
+
+function parseIdentity(pkt) {
+  const d = unpack7(pkt.slice(1, -1));
+  if (d.length !== 34 || d[0] !== 0 || d[1] !== 0x59 || d[2] !== 0x11) return null;
+  const txt = String.fromCharCode(...d.slice(6, 33)).replace(/\0+$/, "");
+  const m = /^([^_]+)_(\d+)$/.exec(txt);
+  return m ? { text: txt, model: m[1], version: parseInt(m[2], 10) } : null;
+}
+
+// one MIDI in/out pair with a SysEx queue
+class Link {
+  constructor(input, output) {
+    this.input = input; this.output = output; this.q = []; this.waiter = null;
+    input.onmidimessage = (ev) => {
+      if (ev.data[0] !== 0xF0) return;
+      this.q.push(Array.from(ev.data));
+      if (this.waiter) { const w = this.waiter; this.waiter = null; w(); }
+    };
+  }
+  get lost() { return this.input.state === "disconnected" || this.output.state === "disconnected"; }
+  // false when the port is gone (unplugged): WebMIDI throws on a disconnected output
+  send(bytes) {
+    try { this.output.send(bytes); return true; } catch (_) { return false; }
+  }
+  drain() { this.q.length = 0; }
+  async read(ms) {
+    if (!this.q.length) {
+      let tm;
+      await Promise.race([new Promise((r) => { this.waiter = r; }), new Promise((r) => { tm = setTimeout(r, ms); })]);
+      clearTimeout(tm);
+      this.waiter = null;
+    }
+    return this.q.shift() || null;
+  }
+  close() { this.input.onmidimessage = null; }
+}
+
+async function handshake(link, tries = 3) {
+  link.drain();
+  for (let t = 0; t < tries; t++) {
+    if (!link.send(HS_QUERY)) return null;
+    const end = Date.now() + 1000;
+    while (Date.now() < end) {
+      const p = await link.read(end - Date.now());
+      if (!p) break;
+      const id = parseIdentity(p);
+      if (id) return id;
+    }
+  }
+  return null;
+}
+
+class Updater {
+  constructor(access, log) {
+    this.access = access;
+    this.log = log || (() => {});
+  }
+
+  // every in/out pair with the same port name that answers the handshake
+  async find(filter) {
+    const outs = [...this.access.outputs.values()];
+    for (const input of this.access.inputs.values()) {
+      if (input.state === "disconnected") continue;
+      if (!PORT_RE.test(input.name || "")) continue;   // never probe other gear
+      const base = (n) => (n || "").replace(/\s+\d+$/, "");
+      const live = outs.filter((o) => o.state !== "disconnected");
+      const same = live.filter((o) => base(o.name) === base(input.name));
+      const output = live.find((o) => o.name === input.name) || (same.length === 1 ? same[0] : live.length === 1 ? live[0] : null);
+      if (!output) continue;
+      try { await input.open(); await output.open(); } catch (_) { continue; }
+      const link = new Link(input, output);
+      const id = await handshake(link, 2);
+      if (id && (!filter || filter(id))) return { link, id, name: input.name };
+      link.close();
+    }
+    return null;
+  }
+
+  async waitFor(filter, ms) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      const dev = await this.find(filter);
+      if (dev) return dev;
+      await sleep(1000);
+    }
+    return null;
+  }
+
+  // serve read requests until the device asks for one of the finish addresses; stops early
+  // when the port disappears (lost: true) instead of waiting out idleMs
+  async serve(link, image, finishAddr, idleMs, onProgress) {
+    let served = 0, last = Date.now();
+    for (;;) {
+      const pkt = await link.read(1000);
+      if (!pkt) {
+        if (link.lost) return { served, finished: false, lost: true };
+        if (Date.now() - last > idleMs) return { served, finished: false };
+        continue;
+      }
+      const r = parseRequest(pkt);
+      if (!r) continue;
+      last = Date.now();
+      if (r.addr === 0xE0000000 || r.addr === 0xF0000000) {
+        link.send(response(r.addr, [...new TextEncoder().encode("success"), 0]));
+        if (r.addr === finishAddr) return { served, finished: true };
+        continue;
+      }
+      if (r.len > MAXDATA || r.addr + r.len > image.length) throw fail("badreq", `bad request ${r.addr.toString(16)}+${r.len}`);
+      await sleep(10);
+      if (!link.send(response(r.addr, Array.from(image.subarray(r.addr, r.addr + r.len)), r.fl))) {
+        return { served, finished: false, lost: true };
+      }
+      served++;
+      if (onProgress) onProgress(served, r.addr);
+    }
+  }
+
+  // full install: running firmware -> loader -> new firmware
+  async install(image, product, onStep) {
+    const step = onStep || (() => {});
+    const dev = await this.find((id) => !IS_OTA(id));
+    if (!dev) throw fail("notfound", "FM-1 not found (USB cable, and no other app using it?)");
+    const [model] = product.split("_");
+    if (dev.id.model !== model) { dev.link.close(); throw fail("model", `the device is ${dev.id.text}, the package is for ${product}`); }
+    step("start", dev.id.text);
+    dev.link.send(UPGRADE);
+    await sleep(2000);
+    const s1 = await this.serve(dev.link, image, 0xE0000000, 8000, (n) => step("verify", n));
+    dev.link.close();
+    if (!s1.finished) throw fail(s1.lost ? "lost" : "stopped", `the device ${s1.lost ? "was disconnected" : "stopped"} after ${s1.served} requests: nothing was written`);
+    step("loader");
+    await sleep(3000);
+    const ota = await this.waitFor((id) => id.model === "ota-" + model, 30000);
+    if (!ota) throw fail("noloader", "the update loader did not appear. Replug the USB cable and press Install again: the device stays in update mode until it is finished.");
+    const s2 = await this.write(ota, image, step);
+    if (!s2.finished) throw fail(s2.lost ? "lost" : "stopped", `the loader ${s2.lost ? "was disconnected" : "stopped"} after ${s2.served} requests. Replug and press Install again to resume.`);
+    step("reboot");
+    await sleep(3000);
+    const back = await this.waitFor((id) => !IS_OTA(id), 40000);
+    if (!back) throw fail("noreturn", "the device did not come back: power-cycle it");
+    back.link.close();
+    if (back.id.text !== product) throw fail("mismatch", `installed, but the device reports ${back.id.text}`, back.id.text);
+    step("done", back.id.text);
+    return back.id.text;
+  }
+
+  // step 2 with the loader found by find()/waitFor()
+  async write(ota, image, step) {
+    ota.link.send(UPGRADE);
+    await sleep(2000);
+    const s2 = await this.serve(ota.link, image, 0xF0000000, 180000, (n) => step("write", n));
+    ota.link.close();
+    return s2;
+  }
+
+  // resume: the device is already in update mode (loader) -> true when the write finished
+  async resume(image, onStep, product = null) {
+    const model = product && product.split("_")[0];
+    const ota = await this.find((id) => model ? id.model === "ota-" + model : IS_OTA(id));
+    if (!ota) return false;
+    const step = onStep || (() => {});
+    const result = await this.write(ota, image, step);
+    if (!result.finished) return false;
+    if (product) {
+      step("reboot");
+      await sleep(3000);
+      const back = await this.waitFor((id) => id.model === model, 40000);
+      if (!back) throw fail("noreturn", "The FM-1 did not return after resuming the write.");
+      back.link.close();
+      if (back.id.text !== product) throw fail("mismatch", "The FM-1 reports a different firmware after resuming.", back.id.text);
+      step("done", back.id.text);
+    }
+    return true;
+  }
+}
+
+// Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
+//
+// FM-1 .fwsc packages in the browser: the package identity and the image the
+// device reads during an update.
+
+const BLOCKS = 20, BLK = 0x30, KEEP = 0x2F;
+const STOCK_V15_SHA256 = "db1642b2b6fa5c2cccb11ffd13878068bb28601678d3644049f99dc40e7edb8a";
+const STOCK_APP_SIZE = 0x8DFBC;
+const STOCK_V15_SIZE = 699956;
+
+const T = new Uint16Array(256);
+for (let i = 0; i < 256; i++) {
+  let c = i << 8;
+  for (let k = 0; k < 8; k++) c = c & 0x8000 ? (c << 1) ^ 0x1021 : c << 1;
+  T[i] = c & 0xFFFF;
+}
+
+function crc16(d, crc = 0) {
+  for (let i = 0; i < d.length; i++) crc = ((crc << 8) & 0xFFFF) ^ T[((crc >> 8) ^ d[i]) & 0xFF];
+  return crc;
+}
+
+function enc(buf, off, size, key = 0xFFFF) {
+  for (let i = 0; i < size; i++) {
+    buf[off + i] ^= key & 0xFF;
+    key = ((key * 2) ^ (key & 0x8000 ? 0x1021 : 0)) & 0xFFFF;
+  }
+}
+
+function sfc(buf, off, size, base, key) {
+  for (let i = 0; i < size; i += 32) enc(buf, off + i, Math.min(size - i, 32), key ^ ((off + i - base) >> 2));
+}
+
+function chipkeyDecode(d) {
+  let sum = 0;
+  for (let i = 0; i < 16; i++) sum += d[i];
+  sum &= 0xFF;
+  sum = sum >= 0xE0 ? 0xAA : sum <= 0x10 ? 0x55 : sum;
+  let k = 0;
+  for (let i = 0; i < 16; i++) if ((d[16 + i] ^ d[15 - i]) < sum) k |= 1 << i;
+  return k;
+}
+
+const align32 = (v) => (v + 31) & ~31;
+const u16 = (b, o) => b[o] | (b[o + 1] << 8);
+const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+function w16(b, o, v) { b[o] = v & 0xFF; b[o + 1] = (v >> 8) & 0xFF; }
+function w32(b, o, v) { w16(b, o, v & 0xFFFF); w16(b, o + 2, (v >>> 16) & 0xFFFF); }
+
+class Entry {                                   // JLFS head, 32 bytes
+  constructor(raw, off) {
+    this.hdrOff = off;
+    this.hcrc = u16(raw, off);
+    this.dcrc = u16(raw, off + 2);
+    this.offset = u32(raw, off + 4);
+    this.size = u32(raw, off + 8);
+    this.flags = raw[off + 12];
+    this.resvd = raw[off + 13];
+    this.index = u16(raw, off + 14);
+    this.rawName = raw.slice(off + 16, off + 32);
+    const z = this.rawName.indexOf(0);
+    this.name = String.fromCharCode(...this.rawName.slice(0, z < 0 ? 16 : z));
+    if (crc16(raw.subarray(off + 2, off + 32)) !== this.hcrc) throw new Error(`JLFS header CRC mismatch @${off.toString(16)}`);
+  }
+  packInto(buf) {
+    const o = this.hdrOff;
+    w16(buf, o + 2, this.dcrc); w32(buf, o + 4, this.offset); w32(buf, o + 8, this.size);
+    buf[o + 12] = this.flags; buf[o + 13] = this.resvd; w16(buf, o + 14, this.index);
+    buf.set(this.rawName, o + 16);
+    this.hcrc = crc16(buf.subarray(o + 2, o + 32));
+    w16(buf, o, this.hcrc);
+  }
+}
+
+class Package {
+  constructor(bytes) {
+    this.raw = new Uint8Array(bytes);
+    this.parseUfw();
+    this.flash = this.raw.slice(this.flashFileOff, this.flashFileOff + this.flashSize);
+    this.parseFlash();
+  }
+
+  get product() { return productOf(this.raw); }
+
+  setProduct(name) {
+    if (name.length > BLOCKS) throw new Error("product name too long");
+    for (let i = 0; i < BLOCKS; i++) {
+      const m = i < name.length ? (name.charCodeAt(i) + i + 1) & 0xFF : 0x7D;
+      if (i < name.length && m === 0x7D) throw new Error("product name encodes to the unused marker");
+      this.raw[i * BLK + KEEP] = m;
+    }
+  }
+
+  headerBytes() {
+    const h = new Uint8Array(BLOCKS * KEEP);
+    for (let i = 0; i < BLOCKS; i++) h.set(this.raw.subarray(i * BLK, i * BLK + KEEP), i * KEEP);
+    return h;
+  }
+
+  hdrFileOff(i) { return Math.floor(i / KEEP) * BLK + (i % KEEP); }
+
+  parseUfw() {
+    const h = this.headerBytes();
+    enc(h, 0, 0x40);
+    const hcrc = u16(h, 0), lcrc = u16(h, 2), nent = u16(h, 8);
+    if (crc16(h.subarray(2, 0x40)) !== hcrc) throw new Error("not an FM-1 .fwsc (UFW header CRC mismatch)");
+    this.skew = BLOCKS * BLK - h.length;
+    this.ufw = h;
+    this.nent = nent;
+    const hsize = 0x40 + nent * 0x50;
+    if (crc16(h.subarray(0x40, hsize)) !== lcrc) throw new Error("UFW entry list CRC mismatch");
+    this.entries = [];
+    for (let off = 0x40; off < hsize; off += 0x50) {
+      const e = h.slice(off, off + 0x50);
+      enc(e, 0, 0x50);
+      const z = e.subarray(0x40, 0x50).indexOf(0);
+      this.entries.push({ off, type: u16(e, 0), dcrc: u16(e, 4), dataOff: u32(e, 8), size: u32(e, 12),
+        name: String.fromCharCode(...e.subarray(0x40, z < 0 ? 0x50 : 0x40 + z)), plain: e });
+    }
+    const fl = this.entries.find((e) => e.type === 0);
+    if (!fl) throw new Error("no flash.bin in the package");
+    this.flashEntry = fl;
+    this.flashFileOff = fl.dataOff + this.skew;
+    this.flashSize = fl.size;
+    if (crc16(this.raw.subarray(this.flashFileOff, this.flashFileOff + fl.size)) !== fl.dcrc) throw new Error("flash.bin CRC mismatch");
+  }
+
+  parseFlash() {
+    const dec = this.flash.slice();
+    const h = dec.slice(0, 32);
+    enc(h, 0, 32);
+    if (crc16(h.subarray(2, 32)) !== u16(h, 0)) throw new Error("flash header CRC mismatch");
+    this.chipKey = null; this.appBase = null;
+    for (let off = 32; ; off += 32) {
+      enc(dec, off, 32);
+      const e = new Entry(dec, off);
+      if (e.name === "isd_config.ini") {
+        const blob = dec.subarray(e.offset, e.offset + 34);
+        if (crc16(blob.subarray(0, 32)) === u16(blob, 32)) this.chipKey = chipkeyDecode(blob.subarray(0, 32));
+      }
+      if (e.flags === 0x81 && e.name === "app_dir_head" && this.appBase === null) this.appBase = e.offset;
+      if (e.index) break;
+    }
+    if (this.chipKey === null || this.appBase === null) throw new Error("chip key or app_dir_head not found");
+    const b = this.appBase, k = this.chipKey, end = align32(b + 32);
+    sfc(dec, b, end - b, b, k);
+    const head = new Entry(dec, b);
+    const blkEnd = b + head.size;
+    if (blkEnd > end) sfc(dec, end, blkEnd - end, b, k);
+    this.sfcEnd = Math.max(end, blkEnd);
+    this.cfgLen = 0;
+    const probe = this.flash.slice(b, align32(blkEnd) + 32);
+    sfc(probe, 0, probe.length, 0, k);
+    try {
+      const cfg = new Entry(probe, blkEnd - b);
+      if (cfg.name === "cfg" && blkEnd + cfg.size <= this.flash.length) this.cfgLen = cfg.size;
+    } catch (_) { /* no cfg block */ }
+    if (this.cfgLen) {
+      const region = this.flash.slice(b, blkEnd + this.cfgLen);
+      sfc(region, 0, region.length, 0, k);
+      dec.set(region, b);
+      this.sfcEnd = blkEnd + this.cfgLen;
+    }
+    this.head = head;
+    this.app = null;
+    for (let off = b + 32; ; off += 32) {
+      const e = new Entry(dec, off);
+      if (e.flags === 0x82 && e.name === "app.bin") this.app = e;
+      if (e.index) break;
+    }
+    if (!this.app) throw new Error("app.bin not found in app area");
+    this.appOff = b + this.app.offset;
+    this.dec = dec;
+  }
+
+  // the new app, padded to the stock size (Felucca never changes the layout)
+  setApp(app) {
+    if (app.length > this.app.size) throw new Error(`app is ${app.length} B, the slot is ${this.app.size} B`);
+    const nw = new Uint8Array(this.app.size).fill(0xFF);
+    nw.set(app);
+    const a = this.app, h = this.head, b = this.appBase;
+    this.dec.set(nw, this.appOff);
+    a.dcrc = crc16(nw);
+    a.packInto(this.dec);
+    h.dcrc = crc16(this.dec.subarray(h.hdrOff + 32, h.hdrOff + h.size));
+    h.packInto(this.dec);
+    this.sfcEnd = Math.max(align32(b + 32), b + h.size + this.cfgLen);
+    const region = this.dec.slice(b, this.sfcEnd);
+    sfc(region, 0, region.length, 0, this.chipKey);
+    this.flash.set(region, b);
+  }
+
+  serialize() {
+    const out = this.raw.slice();
+    out.set(this.flash, this.flashFileOff);
+    const fl = this.flashEntry, e = fl.plain.slice();
+    w16(e, 4, crc16(this.flash));
+    enc(e, 0, 0x50);
+    const h = this.ufw.slice();
+    h.set(e, fl.off);
+    const hsize = 0x40 + this.nent * 0x50;
+    w16(h, 2, crc16(h.subarray(0x40, hsize)));
+    w16(h, 0, crc16(h.subarray(2, 0x40)));
+    enc(h, 0, 0x40);
+    for (let i = 0; i < hsize; i++) out[this.hdrFileOff(i)] = h[i];
+    return out;
+  }
+}
+
+// the package identity ("FM-1_904"): one marker byte after each of the first 20 blocks
+function productOf(fwsc) {
+  if (fwsc.length < BLOCKS * BLK) throw new Error("not an FM-1 package (too short)");
+  let s = "";
+  for (let i = 0; i < BLOCKS; i++) {
+    const m = fwsc[i * BLK + KEEP];
+    if (m !== 0x7D) s += String.fromCharCode((m - i - 1) & 0xFF);
+  }
+  return s;
+}
+
+// the image the device addresses during an update: the .fwsc without the 20 marker bytes
+function logicalImage(fwsc) {
+  const out = new Uint8Array(fwsc.length - BLOCKS);
+  for (let i = 0; i < BLOCKS; i++) out.set(fwsc.subarray(i * BLK, i * BLK + KEEP), i * KEEP);
+  out.set(fwsc.subarray(BLOCKS * BLK), BLOCKS * KEEP);
+  return out;
+}
+
+async function sha256hex(bytes) {
+  const d = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+// Only the user's unmodified official V15 is accepted for a return to stock.
+// The digest pins every file, loader and flash layout; filenames are not evidence.
+async function validateStockPackage(bytes) {
+  if (bytes.length !== STOCK_V15_SIZE || await sha256hex(bytes) !== STOCK_V15_SHA256)
+    throw new Error("Select the unmodified official FM-1 V15 file (FM-1.fwsc).");
+  const pkg = new Package(bytes);
+  if (pkg.product !== "FM-1_015" || pkg.flashFileOff !== 1044 || pkg.flashSize !== 602112 ||
+      pkg.appBase !== 16384 || pkg.appOff !== 16672 || pkg.app.size !== STOCK_APP_SIZE ||
+      !pkg.entries.some((e) => e.type === 100 && e.name === "ota.bin" && e.size === 19969))
+    throw new Error("The official firmware has an unsupported FM-1 layout.");
+  return { product: pkg.product, image: logicalImage(bytes), sha256: STOCK_V15_SHA256 };
+}
+
+// official V15 + Felucca app -> installable package (Uint8Array)
+async function buildFeluccaPackage(stockBytes, appBytes, product) {
+  const sha = await sha256hex(stockBytes);
+  if (sha !== STOCK_V15_SHA256) throw new Error("this is not the official FM-1 V15 firmware file (FM-1.fwsc)");
+  const pkg = new Package(stockBytes);
+  pkg.setApp(appBytes);
+  pkg.setProduct(product);
+  return pkg.serialize();
+}
+
+return { Updater, Package, productOf, logicalImage, sha256hex, validateStockPackage, pack7, unpack7, STOCK_V15_SHA256 };
+})();
+if (typeof module !== "undefined") module.exports = Flasher;
+</script>
 <script>
 /* ---- the page */
 (() => {
@@ -1000,6 +1528,14 @@ if (typeof module !== "undefined") module.exports = Core;
     catch (e) { $("devText").textContent = S.out.name + ": no MINIMALISM there"; $("devDot").className = "dot bad"; }
     showPlan();
   }
+  window.mlRelease = () => {                    /* (the flasher takes the FM-1: no link, no reconnect until Connect) */
+    if (S.inp) S.inp.onmidimessage = null;
+    if (S.access) S.access.onstatechange = null;
+    Object.assign(S, { access: null, out: null, inp: null, dev: null });
+    $("outSel").hidden = true;
+    $("devText").textContent = "Not connected"; $("devDot").className = "dot";
+    showPlan();
+  };
   $("outSel").addEventListener("change", () => connectTo($("outSel").value));
   $("connectBtn").addEventListener("click", async () => {
     if (!navigator.requestMIDIAccess) { $("devText").textContent = "This browser has no Web MIDI: use .syx"; $("devDot").className = "dot bad"; return; }
@@ -1009,6 +1545,108 @@ if (typeof module !== "undefined") module.exports = Core;
       pickPorts();
     } catch (e) { $("devText").textContent = "MIDI with SysEx was not allowed"; $("devDot").className = "dot bad"; }
   });
+})();
+</script>
+<script>
+/* ---- the firmware section: the flasher's buttons */
+(() => {
+  if (typeof document === "undefined") return;
+  const $ = (id) => document.getElementById(id);
+  const ERRORS = {
+    notfound: "FM-1 not found. Check the USB data cable and close other apps that use its MIDI port.",
+    model: "This package is for another device.",
+    stopped: "The FM-1 stopped answering. In the check step nothing was written.",
+    noloader: "The update loader did not appear. Replug USB and press the button again: the FM-1 stays in update mode.",
+    lost: "The FM-1 was disconnected. Replug USB and press the button again to finish.",
+    noreturn: "The FM-1 did not come back: switch it off and on.",
+    mismatch: "Written, but the FM-1 reports another identity.",
+    badreq: "The FM-1 asked for data outside the package.",
+  };
+  const MARK = new TextEncoder().encode("FELUCCA-LOADER-1");
+  const hasLoader = (raw) => { outer: for (let i = 0; i + MARK.length <= raw.length; i++) { for (let k = 0; k < MARK.length; k++) if (raw[i + k] !== MARK[k]) continue outer; return true; } return false; };
+  const supported = !!navigator.requestMIDIAccess;
+  let busy = false, latest = null;
+  const log = (t, cls) => { const d = document.createElement("div"); d.textContent = t; if (cls) d.className = cls; $("fwLog").append(d); $("fwLog").scrollTop = 1e9; };
+  const prog = (pct) => { $("fwProg").style.width = pct + "%"; };
+  const writers = ["fwLatest", "fwInstall", "fwResume", "fwStockBtn"];
+  function buttons() {
+    $("fwFind").disabled = busy || !supported;
+    for (const id of writers) $(id).disabled = busy || !supported || !$("fwAck").checked;
+  }
+  $("fwAck").addEventListener("change", buttons);
+  const step = (kind, a) => {
+    if (kind === "start") log("starting the update on " + a);
+    else if (kind === "verify") { if (Number(a) === 1) log("the FM-1 checks the package…"); prog(Math.min(10, Number(a) / 3)); }
+    else if (kind === "loader") log("switching to update mode");
+    else if (kind === "write") prog(10 + Math.min(89, Number(a) / 13.5));
+    else if (kind === "reboot") { prog(100); log("restarting"); }
+    else if (kind === "done") log("done: the FM-1 runs " + a, "okc");
+  };
+  async function updater() {
+    if (window.mlRelease) window.mlRelease();
+    const access = await navigator.requestMIDIAccess({ sysex: true });
+    return new Flasher.Updater(access, (t) => log(t));
+  }
+  async function run(name, fn) {
+    if (busy) return;
+    busy = true; buttons(); prog(0);
+    log("— " + name);
+    try { await fn(); }
+    catch (e) { log("ERROR: " + ((e.code && ERRORS[e.code]) || e.message) + (e.detail ? " (" + e.detail + ")" : ""), "err"); }
+    finally { busy = false; buttons(); }
+  }
+  async function install(raw, label) {
+    const product = Flasher.productOf(raw);
+    if (!/^FM-1_/.test(product)) throw new Error(label + " is for " + product + ", not for an FM-1");
+    if (!hasLoader(raw)) throw new Error(label + " carries no Felucca update loader: not installed (the official V15 goes through \"Back to the stock firmware\")");
+    log(label + ": " + product + ", " + raw.length + " bytes");
+    await (await updater()).install(Flasher.logicalImage(raw), product, step);
+  }
+  const fileBytes = async (input) => { const f = input.files[0]; return f ? { raw: new Uint8Array(await f.arrayBuffer()), name: f.name } : null; };
+
+  $("fwFind").addEventListener("click", () => run("find the FM-1", async () => {
+    const dev = await (await updater()).find();
+    if (!dev) throw Object.assign(new Error("not found"), { code: "notfound" });
+    log(dev.id.text + "  [" + (/^ota-/i.test(dev.id.model) ? "in update mode: a write was not finished" : "running") + "]  port: " + dev.name);
+    dev.link.close();
+  }));
+  $("fwLatest").addEventListener("click", () => run("install MINIMALISM " + (latest ? latest.tag : ""), async () => {
+    const r = await fetch("minimalism.fwsc", { cache: "no-store" });
+    if (!r.ok) throw new Error("the package is not on this site (" + r.status + ")");
+    const raw = new Uint8Array(await r.arrayBuffer());
+    if (latest && latest.sha256 && await Flasher.sha256hex(raw) !== latest.sha256) throw new Error("the package arrived damaged (its SHA-256 differs): reload the page");
+    await install(raw, "MINIMALISM " + (latest ? latest.tag : ""));
+  }));
+  $("fwFile").addEventListener("change", () => { const f = $("fwFile").files[0]; $("fwFileInfo").textContent = f ? f.name : ""; });
+  $("fwStock").addEventListener("change", () => { const f = $("fwStock").files[0]; $("fwStockInfo").textContent = f ? f.name : ""; });
+  $("fwInstall").addEventListener("click", () => run("install a package", async () => {
+    const f = await fileBytes($("fwFile"));
+    if (!f) throw new Error("choose a .fwsc package first");
+    await install(f.raw, f.name);
+  }));
+  $("fwResume").addEventListener("click", () => run("finish an interrupted write", async () => {
+    const f = await fileBytes($("fwFile"));
+    if (!f) throw new Error("choose the package that was being written");
+    const ok = await (await updater()).resume(Flasher.logicalImage(f.raw), step, Flasher.productOf(f.raw));
+    log(ok ? "finished" : "no FM-1 in update mode found", ok ? "okc" : "err");
+  }));
+  $("fwStockBtn").addEventListener("click", () => run("back to the stock firmware (V15)", async () => {
+    const f = await fileBytes($("fwStock"));
+    if (!f) throw new Error("choose the official, unchanged FM-1.fwsc (V15)");
+    const v = await Flasher.validateStockPackage(f.raw);
+    await (await updater()).install(v.image, v.product, step);
+  }));
+
+  if (!supported) log("This browser has no Web MIDI: use Chrome or Edge.", "err");
+  buttons();
+  /* on the project's site (GitHub Pages) the newest release's FM-1 package sits next to this page */
+  fetch("version.json", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).then((v) => {
+    if (!v || !v.tag) return;
+    latest = v;
+    $("fwLatest").textContent = "Install MINIMALISM " + v.tag.replace(/^v/, "");
+    $("fwLatestInfo").textContent = (v.product || "") + (v.date ? ", released " + v.date : "") + " · from this site";
+    $("fwLatestRow").hidden = false;
+  }).catch(() => {});
 })();
 </script>
 </body>

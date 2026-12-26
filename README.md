@@ -59,9 +59,16 @@ SAVE, SAVE keeps the piece.
 
 ## The web app
 
-Open [`web/minimalism.html`](web/minimalism.html) in Chrome, Edge, Firefox or Opera (Web MIDI with SysEx; Safari has
-none) and connect the FM-1 over USB. It is one file with nothing to install; the releases carry it next to the
-packages.
+**<https://wiggismodular.github.io/minimalism/>**, or open [`web/minimalism.html`](web/minimalism.html) itself, in
+Chrome, Edge, Firefox or Opera (Web MIDI with SysEx; Safari has none), and connect the FM-1 over USB. It is one file with
+nothing to install; the releases carry it next to the packages. The site is built by `.github/workflows/pages.yml` from
+`main`, with the newest release's FM-1 package beside it.
+
+**Firmware** (the page's last section, Chrome or Edge): installs MINIMALISM on the FM-1 over USB-MIDI with Felucca's
+web installer, the same update as `tools/fm1_install.py`. On the site, **Install MINIMALISM** takes the newest release;
+anywhere, a `.fwsc` you choose. **Finish an interrupted write** picks up an install that was cut off (the FM-1 stays in
+update mode until it is done), and the official V15 file (only that one, checked by its SHA-256) puts the stock
+firmware back. `tests/flasher_test.mjs` runs it against a simulated FM-1.
 
 1. **Source:** a MIDI file (open it or drop it), or **Use In C**: Riley's 53 fragments as they are. **Preview** plays
    the file in the browser: all of it, the chosen voice, or the chosen voice as the FM-1 will play it (one note at a

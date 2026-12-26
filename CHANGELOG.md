@@ -3,6 +3,15 @@
 Every MINIMALISM release. Identity: FM-1_1619143 (SMK-37 Pro_1619143, Elite_1619143, MKE-P37_1619143) for every release. Dinghy's history, which MINIMALISM is built on,
 follows below its own heading.
 
+## Unreleased
+
+- **The web app on GitHub Pages** (<https://wiggismodular.github.io/minimalism/>, `.github/workflows/pages.yml`), with the
+  newest release's FM-1 package beside it.
+- **A firmware section in the web app**: Felucca's web installer (as Modular-1 carries it) in the page. It installs
+  MINIMALISM (on the site: the newest release in one click; anywhere: a `.fwsc` you choose), finishes an interrupted
+  write, and goes back to the stock V15. `tests/flasher_test.mjs`: against a simulated FM-1; on a real one, its check
+  step, the loader and its resume wrote 0.1 whole.
+
 ## 0.1 – 2026-12-26
 
 **MINIMALISM, first version** (called IN C while it was being made). Minimal music by the rules of Terry Riley's In C,

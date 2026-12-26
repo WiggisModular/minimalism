@@ -6,6 +6,7 @@
   "devices": [
     "m-vave-fm-1"
   ],
+  "editor": "https://wiggismodular.github.io/minimalism/",
   "image": "docs/card.png",
   "color": "#FFC440",
   "sounds": "none – all synthesised"
