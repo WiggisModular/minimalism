@@ -714,12 +714,26 @@ static const char *const HELP_ROWS[] = {
     "ENTER 2 S", "FOCUS",
     "MIDI OUT", "channel = player" };
 
+static uint32_t frag_rgb(uint32_t id)           /* every fragment its own colour (hues a golden angle apart) */
+{
+    float h = (float)((id * 137u) % 360u) / 60.0f, f = h - (float)(int)h, v = 1.0f, sat = 0.65f;
+    float q = v * (1.0f - sat), r = v * (1.0f - sat * f), t = v * (1.0f - sat * (1.0f - f)), R, G, B;
+    switch ((int)h % 6) {
+    case 0: R = v; G = t; B = q; break;
+    case 1: R = r; G = v; B = q; break;
+    case 2: R = q; G = v; B = t; break;
+    case 3: R = q; G = r; B = v; break;
+    case 4: R = t; G = q; B = v; break;
+    default: R = v; G = q; B = r; break;
+    }
+    return ((uint32_t)(R * 255.0f) << 16) | ((uint32_t)(G * 255.0f) << 8) | (uint32_t)(B * 255.0f);
+}
 static uint32_t state_rgb(uint32_t p)
 {
     uint32_t st = inc_state[p];
     if ((inc_silent >> p) & 1u) return 0x803030u;
     if (inc_hold[p]) return 0xFFFFFFu;
-    if (st == INC_PLAY) return ACCENT;
+    if (st == INC_PLAY) return inc_frag[p] < inc_pc.n ? frag_rgb(inc_id(inc_frag[p])) : ACCENT;
     if (st == INC_WAIT) return 0x3060A0u;
     return 0x202430u;
 }
@@ -882,11 +896,12 @@ static void page_arrange(uint64_t now)
         if (c == n) vg_text("+", x + 28, y + 8, VG_BIG, c == arr_cur ? ACCENT : MUTED, VG_CENTER);
         else {
             q = su(sp(nb, "U"), (uint32_t)inc_piece.frag[c] + 1u);
-            vg_text(nb, x + 28, y + 4, VG_BOLD, FG, VG_CENTER);
+            vg_text(nb, x + 28, y + 4, VG_BOLD, frag_rgb(inc_piece.frag[c]), VG_CENTER);
             for (p = 0; p < (int)inc_piece.voices; p++) if (inc_state[p] != INC_DONE && inc_frag[p] == c) players++;
             if (players) vg_text(vg_itoa(players, nb), x + 28, y + 22, VG_SMALL, ACCENT, VG_CENTER);
             else vg_text(vg_itoa((int)c + 1, nb), x + 28, y + 22, VG_SMALL, MUTED, VG_CENTER);
         }
+        if (c < n) vg_rect(x + 6, y + 33, 45, 3, frag_rgb(inc_piece.frag[c]));
         if (c == arr_cur) vg_frame(x + 2, y + 1, 53, 37, 2, ACCENT);
     }
     if (first) vg_text("<", 4, 150, VG_BOLD, MUTED, VG_LEFT);
