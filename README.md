@@ -123,14 +123,15 @@ what each one is doing. It builds and passes the host tests but has not been tri
 `vibe/minimalism/` is MINIMALISM as a native Vibe, built with the [VIBE FM SDK](https://github.com/Vibe-FM-SDK/vibe-fm-sdk):
 one `.wasm` for the VIBE FM VST plugin, the browser Playground and the VIBE hardware. The ensemble, the voices and the
 sounds are the FM-1's (`inc_engine.h`, `inc_voice.h`, `inc_tables.h`, included as they are); the pages are new, for
-the 480 × 320 display. The DEMO piece plays (no score is in it).
+the 480 × 320 display. The DEMO piece plays (no score is in it); you arrange it and keep your ensembles and pieces.
 
 | | |
 | --- | --- |
 | **Pads 1–16** (and the lowest 16 keys) | The players, lit by what each one does (waiting, playing, HOLD, muted; white on each note). Tap: next fragment (stopped: the piece starts). Hold 2 s: HOLD |
-| **A / B / DATA** | A player / its instrument / the ensemble |
-| **K1 K2 K3** (or the tabs) | PLAY (all 16 players at once; encoders: fewest and most repeats, spread, tempo), MIX (16 levels; encoders: the selected player's four), SET (pulse, auto, ending, sync) |
-| **F1–F6** | The selected player: NEXT, HOLD, MUTE, SOLO, OCT−, OCT+ |
+| **A / B / DATA** | A player / its instrument / the ensemble (on ARRANGE: the place / the fragment there) |
+| **K1 K2 K3 K4** (or the tabs) | PLAY (all 16 players at once; encoders: fewest and most repeats, spread, tempo), MIX (16 levels; encoders: the selected player's four), SET (pulse, auto, ending, sync), ARRANGE (encoders: the piece 1–8, its voices, the place, the fragment there; a number in a place is the players on it) |
+| **F1–F6** | The selected player: NEXT, HOLD, MUTE, SOLO; F5 SAVE and F6 LOAD open the menu (the OCT −/+ buttons: the octave). On ARRANGE: OUT, COPY, ADD, TOP, SAVE, LOAD |
+| **MENU** (or F5 / F6) | SAVE / LOAD an ensemble (E1–E8) or a piece (1–8): A the row, B the slot, ENTER does it, RETURN goes back. A piece saved to another slot is a copy. Kept in the DAW project, the browser or on the card (`ensembles.bin`, `pieces.bin`, `work.bin`) |
 | **PLAY · STOP · REC** | Start / stop / from the top |
 | **The DAW** | Every setting is a parameter; its transport starts and stops the piece and leads the tempo (SYNC AUTO); the players are its mixer (`mix_<n>_level`, `_mute`, `_solo`); player *n* sends MIDI on channel *n* |
 

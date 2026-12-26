@@ -5,6 +5,9 @@ follows below its own heading.
 
 ## Unreleased
 
+- **The Vibe: ARRANGE and SAVE / LOAD.** K4 opens ARRANGE (the piece 1–8, its voices, the places, the fragment at a
+  place; OUT, COPY, ADD, TOP). MENU opens SAVE / LOAD for the 8 ensembles and 8 pieces, kept with `vibe_store_*`; the
+  piece being worked on comes back after a restart (`VIBE_EV_SAVE`). DATA loads the saved ensemble.
 - **The web app on GitHub Pages** (<https://wiggismodular.github.io/minimalism/>, `.github/workflows/pages.yml`), with the
   newest release's FM-1 package beside it.
 - **A firmware section in the web app**: Felucca's web installer (as Modular-1 carries it) in the page. It installs
