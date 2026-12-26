@@ -522,81 +522,112 @@ static void cv_frame(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)   /
     cv_rect(x, y, w, 1, c); cv_rect(x, y + h - 1, w, 1, c); cv_rect(x, y, 1, h, c); cv_rect(x + w - 1, y, 1, h, c);
 }
 
-/* the head: three lines. 1: the piece (* = edited), the transport, the tempo; 2: the ensemble (* = edited), the
- * repeats and the spread (or a message); 3: what the page is about */
-#define HEAD_H 64u
+/* the head: the piece's title, big and centred (* = edited); a line with the transport (left) and the ensemble (* =
+ * edited) or a message (right); a line for what the page is about. Under the page, two rows for K1..K4: what each
+ * does and its value. 240 x 240: title 0..32, lines 32..56 and 56..80, the page 80..192, K1..K4 192..240 */
+#define TITLE_H 32u
+#define ROW_H 24u
+#define HEAD_H 80u
+#define FOOT_Y 192u
 static void draw_line(uint32_t y, const char *l, uint16_t lc, const char *r, uint16_t rc)
 {
-    cv_begin(240, 20, C_BLACK);
-    cv_text(6, 2, &FONT_S, l, lc);
-    cv_text(234 - text_w(&FONT_S, r), 2, &FONT_S, r, rc);
-    if (y + 20u == HEAD_H) cv_rect(0, 19, 240, 1, C_DARK);
+    cv_begin(240, ROW_H, C_BLACK);
+    cv_text(6, 2, &FONT_M, l, lc);
+    cv_text(234 - text_w(&FONT_M, r), 2, &FONT_M, r, rc);
+    if (y + ROW_H == HEAD_H) cv_rect(0, (int32_t)ROW_H - 1, 240, 1, C_DARK);
     cv_blit(0, y);
 }
-static void draw_head1(uint32_t run, uint32_t ext, uint32_t bpm10, uint32_t fin, uint32_t ped)
+static void draw_head1(uint32_t ped)            /* the title */
 {
-    char l[16], r[24], *p = put(r, fin ? "END  " : ext ? "SYNC  " : run ? "PLAY  " : "STOP  ");
-    p = put_u(p, (bpm10 + 5u) / 10u);
-    put(p, " BPM");
-    p = put_piece(l, set.piece);
+    char l[16], *p = put_piece(l, set.piece);
     if (ped) put(p, "*");
-    draw_line(2, l, C_ACC, r, run ? C_TXT : C_OFF);
+    draw_text_box(0, 0, 240, &FONT_L, l, C_ACC, 1);
 }
-static void draw_head2(uint32_t ed, const char *msg)
+static void draw_head2(uint32_t run, uint32_t ext, uint32_t fin, uint32_t ed, const char *msg)
 {
-    char l[24], r[24], *p = put(l, "E");
-    p = put_u(p, set.ens + 1u); p = put(p, " "); p = put(p, cur.name);
+    char l[24], r[24], *p;
+    if (msg) {                                  /* a message takes the line */
+        cv_begin(240, ROW_H, C_BLACK);
+        cv_text(120 - text_w(&FONT_M, msg) / 2, 2, &FONT_M, msg, C_ACC);
+        cv_blit(0, TITLE_H);
+        return;
+    }
+    put(l, fin ? "END" : ext ? "SYNC" : run ? "PLAY" : "STOP");
+    p = put(r, "E"); p = put_u(p, set.ens + 1u); p = put(p, " "); p = put(p, cur.name);
     if (ed) put(p, "*");
-    if (msg) put(r, msg);
-    else { p = put(r, "REP "); p = put_u(p, set.rep_min); p = put(p, "-"); p = put_u(p, set.rep_max);
-           p = put(p, " SPR "); put_u(p, set.spread); }
-    draw_line(22, l, ed ? C_ACC : C_TXT, r, msg ? C_ACC : C_OFF);
+    cv_begin(240, ROW_H, C_BLACK);
+    cv_text(6, 2, &FONT_M, l, run ? C_TXT : C_OFF);
+    cv_text(234 - text_w(&FONT_M, r), 2, &FONT_M, r, ed ? C_ACC : C_TXT);
+    cv_blit(0, TITLE_H);
 }
 static void draw_head3(uint32_t sel)
 {
     char l[32], r[8], *p = put(l, "V");
     p = put_u(p, sel + 1u); p = put(p, " "); put(p, INC_INSTR_NAME[cur.instr[sel]]);
     if (cur.instr[sel] < INC_NMELODIC) put_oct(r, cur.oct[sel]); else put(r, "KIT");
-    draw_line(42, l, C_WHITE, r, C_TXT);
+    draw_line(TITLE_H + ROW_H, l, C_WHITE, r, C_TXT);
 }
-static void draw_head3_ed(uint32_t id, uint32_t ins, uint32_t fed, uint32_t len)   /* (the editor) */
+static void draw_head3_ed(uint32_t id, uint32_t ins, uint32_t fed, int32_t oct)   /* (the editor) */
 {
     char l[32], r[8], *p = put_frag(l, id, 1);
-    p = put(p, " "); p = put(p, INC_INSTR_NAME[ins]);
-    if (fed) put(p, "*");
-    put(put_u(r, len / INC_EIGHTH), "/8");
-    draw_line(42, l, fed ? C_ACC : C_WHITE, r, C_TXT);
+    if (fed) p = put(p, "*");
+    p = put(p, " "); put(p, INC_INSTR_NAME[ins]);
+    put_oct(put(r, "OCT"), oct);
+    draw_line(TITLE_H + ROW_H, l, fed ? C_ACC : C_WHITE, r, C_TXT);
 }
 static void draw_head3_arr(uint32_t n, uint32_t voices)   /* (the arranger) */
 {
     char l[24], r[12], *p = put(l, "ARRANGE ");
     put(put_u(p, n), n == 1u ? " FRAG" : " FRAGS");
     put(put_u(r, voices), " V");
-    draw_line(42, l, C_WHITE, r, C_TXT);
+    draw_line(TITLE_H + ROW_H, l, C_WHITE, r, C_TXT);
+}
+static void draw_head3_save(uint32_t ld)        /* SAVE and LOAD: the one it is, lit */
+{
+    cv_begin(240, ROW_H, C_BLACK);
+    cv_rect(ld ? 120 : 0, 0, 120, (int32_t)ROW_H - 1, C_ACC);
+    cv_text(60 - text_w(&FONT_M, "SAVE") / 2, 2, &FONT_M, "SAVE", ld ? C_OFF : C_BLACK);
+    cv_text(180 - text_w(&FONT_M, "LOAD") / 2, 2, &FONT_M, "LOAD", ld ? C_BLACK : C_OFF);
+    cv_blit(0, TITLE_H + ROW_H);
 }
 
-#define GRID_Y HEAD_H
+/* K1..K4: a row of what they do, a row of the values (each 60 px wide, centred) */
+static void draw_foot(const char (*lab)[8], const char (*val)[8], uint32_t on)
+{
+    uint32_t i;
+    cv_begin(240, 2u * ROW_H, C_BLACK);
+    cv_rect(0, 0, 240, 1, C_DARK);
+    for (i = 0; i < 4u; i++) {
+        cv_text(30 + (int32_t)i * 60 - text_w(&FONT_M, lab[i]) / 2, 3, &FONT_M, lab[i], C_OFF);
+        cv_text(30 + (int32_t)i * 60 - text_w(&FONT_M, val[i]) / 2, 3 + (int32_t)ROW_H, &FONT_M, val[i], on >> i & 1u ? C_TXT : C_DARK);
+    }
+    cv_blit(0, FOOT_Y);
+}
+static uint32_t str_hash(uint32_t h, const char *s) { while (*s) h = (h ^ (uint8_t)*s++) * 16777619u; return h * 31u + 7u; }
+
+#define GRID_Y (HEAD_H + 4u)
+#define CELL_W 30u
 #define CELL_H 44u
 static void draw_cell(uint32_t p, uint32_t id, uint32_t idx, uint32_t n, uint32_t state, uint32_t hold, uint32_t sil,
                       uint32_t pend, uint32_t selp)
-{
+{   /* 8 across, 2 rows: V1..V8, V9..V16 */
     char s[6];
     uint16_t c = state == INC_DONE ? C_DARK : sil ? C_OFF : state == INC_WAIT ? C_OFF : C_WHITE;
-    cv_begin(60, CELL_H, C_BLACK);
-    cv_frame(0, 0, 60, (int32_t)CELL_H, selp ? C_WHITE : pend ? C_ACC : hold ? C_HOLD : C_DARK);
-    if (hold) cv_frame(1, 1, 58, (int32_t)CELL_H - 2, C_HOLD);   /* (HOLD: a double frame) */
+    cv_begin(CELL_W, CELL_H, C_BLACK);
+    cv_frame(0, 0, (int32_t)CELL_W, (int32_t)CELL_H, selp ? C_WHITE : pend ? C_ACC : hold ? C_HOLD : C_DARK);
+    if (hold) cv_frame(1, 1, (int32_t)CELL_W - 2, (int32_t)CELL_H - 2, C_HOLD);   /* (HOLD: a double frame) */
     put_u(s, p + 1u);
-    cv_text(4, 2, &FONT_S, s, sil ? C_MUTE : selp ? C_WHITE : C_OFF);
+    cv_text(3, 2, &FONT_S, s, sil ? C_MUTE : selp ? C_WHITE : C_OFF);
     if (state == INC_WAIT) put(s, "-");
     else if (state == INC_DONE) put(s, "");
     else put_u(s, id - INC_ID_USER + 1u);
-    cv_text(36 - text_w(&FONT_L, s) / 2, 7, &FONT_L, s, c);
-    if (state != INC_DONE && n) cv_rect(3, (int32_t)CELL_H - 4, (int32_t)((idx + 1u) * 54u / n), 2, sil ? C_OFF : C_ACC);
-    cv_blit((p % 4u) * 60u, GRID_Y + (p / 4u) * CELL_H);
+    cv_text((int32_t)CELL_W / 2 - text_w(&FONT_S, s) / 2, 19, &FONT_S, s, c);
+    if (state != INC_DONE && n) cv_rect(3, (int32_t)CELL_H - 4, (int32_t)((idx + 1u) * (CELL_W - 6u) / n), 2, sil ? C_OFF : C_ACC);
+    cv_blit((p % 8u) * CELL_W, GRID_Y + (p / 8u) * CELL_H);
 }
 static void draw_dot(uint32_t p, uint32_t on)   /* a note sounds: the cell's corner */
 {
-    lcd_fill((p % 4u) * 60u + 52u, GRID_Y + (p / 4u) * CELL_H + 4u, 4, 4, on ? C_ACC : C_BLACK);
+    lcd_fill((p % 8u) * CELL_W + CELL_W - 8u, GRID_Y + (p / 8u) * CELL_H + 4u, 4, 4, on ? C_ACC : C_BLACK);
 }
 
 static void draw_mix_title(uint32_t page)
@@ -604,42 +635,41 @@ static void draw_mix_title(uint32_t page)
     char s[24], *p = put(s, "MIXER  ");
     uint32_t i;
     p = put_u(p, page * 4u + 1u); p = put(p, "-"); put_u(p, page * 4u + 4u);
-    cv_begin(240, 18, C_BLACK);
-    cv_text(8, 1, &FONT_S, s, C_ACC);
-    for (i = 0; i < 4u; i++) cv_rect(180 + (int32_t)i * 13, 6, 8, 8, i == page ? C_ACC : C_DARK);
-    cv_blit(0, GRID_Y);
-    draw_text_box(0, 223, 240, &FONT_S, "KEY MUTE   SEQ+KEY SOLO", C_OFF, 1);
+    cv_begin(240, ROW_H, C_BLACK);
+    cv_text(6, 2, &FONT_M, s, C_WHITE);
+    for (i = 0; i < 4u; i++) cv_rect(170 + (int32_t)i * 16, 7, 10, 10, i == page ? C_ACC : C_DARK);
+    cv_rect(0, (int32_t)ROW_H - 1, 240, 1, C_DARK);
+    cv_blit(0, TITLE_H + ROW_H);
 }
-static void draw_strip(uint32_t i, uint32_t p, uint32_t selp)   /* one channel strip */
+#define STRIP_H (FOOT_Y - HEAD_H - 2u)          /* (110) */
+static void draw_strip(uint32_t i, uint32_t p, uint32_t selp)   /* one channel strip: the voice, its sound, the level, M and S */
 {
     char s[8];
     uint32_t lvl = cur.level[p], sil = silent_mask() >> p & 1u, h;
     const char *nm = INC_INSTR_SHORT[cur.instr[p]];
-    cv_begin(60, 140, C_BLACK);
-    put_u(s, p + 1u);
-    cv_text(30 - text_w(&FONT_S, s) / 2, 0, &FONT_S, s, selp ? C_WHITE : C_OFF);
-    cv_text(30 - text_w(&FONT_S, nm) / 2, 16, &FONT_S, nm, C_TXT);
-    cv_rect(22, 34, 16, 70, C_DARK);
-    h = lvl * 70u / 127u;
-    cv_rect(22, 34 + 70 - (int32_t)h, 16, (int32_t)h, sil ? C_OFF : C_ACC);
-    put_u(s, lvl);
-    cv_text(30 - text_w(&FONT_S, s) / 2, 106, &FONT_S, s, sil ? C_OFF : C_TXT);
-    cv_text(10, 122, &FONT_S, "M", cur.mute >> p & 1u ? C_MUTE : C_DARK);
-    cv_text(42, 122, &FONT_S, "S", cur.solo >> p & 1u ? C_SOLO : C_DARK);
-    if (selp) cv_frame(0, 0, 60, 140, C_DARK);
-    cv_blit(i * 60u, GRID_Y + 18u);
+    cv_begin(60, STRIP_H, C_BLACK);
+    put_u(put(s, "V"), p + 1u);
+    cv_text(30 - text_w(&FONT_M, s) / 2, 0, &FONT_M, s, selp ? C_WHITE : C_OFF);
+    cv_text(30 - text_w(&FONT_S, nm) / 2, 20, &FONT_S, nm, C_TXT);
+    cv_rect(22, 40, 16, 52, C_DARK);
+    h = lvl * 52u / 127u;
+    cv_rect(22, 40 + 52 - (int32_t)h, 16, (int32_t)h, sil ? C_OFF : C_ACC);
+    cv_text(10, 92, &FONT_S, "M", cur.mute >> p & 1u ? C_MUTE : C_DARK);
+    cv_text(42, 92, &FONT_S, "S", cur.solo >> p & 1u ? C_SOLO : C_DARK);
+    if (selp) cv_frame(0, 0, 60, (int32_t)STRIP_H, C_DARK);
+    cv_blit(i * 60u, HEAD_H + 1u);
 }
 
 /* the FRAGMENT editor: a piano roll, pitch up (the keys' range and more), time across (the fragment fills the
  * width); the cursor a column, the playhead a strip under it */
 #define ROLL_X 26u                              /* (the pitch names to the left) */
 #define ROLL_W 210u
-#define ROLL_Y (GRID_Y + 2u)
-#define ROLL_ROWS 37u
-#define ROLL_RH 4u
-#define ROLL_H (ROLL_ROWS * ROLL_RH)            /* 148, in 4 strips of 37 rows (the canvas holds 64) */
+#define ROLL_Y (HEAD_H + 2u)
+#define ROLL_ROWS 36u
+#define ROLL_RH 3u
+#define ROLL_H (ROLL_ROWS * ROLL_RH)            /* 108, in 4 strips of 27 px */
 #define ROLL_SH (ROLL_H / 4u)
-#define PH_Y (ROLL_Y + ROLL_H + 2u)             /* the playhead's strip (216..219: the status line from 223) */
+#define PH_Y (ROLL_Y + ROLL_H + 3u)             /* the playhead's strip (4 px, above the knobs' rows) */
 static void draw_roll(const inc_ufrag_t *u, uint32_t lo, uint32_t cpos, uint32_t clen)
 {
     uint32_t i, len = u->len ? u->len : INC_EIGHTH, b;
@@ -694,24 +724,22 @@ static const char *len_name(uint32_t t)         /* a length in ticks, as a note 
     case 48: return "1/2"; case 72: return "3/4"; case 96: return "1/1"; default: return 0;
     }
 }
-static void draw_ed_status(uint32_t pos, uint32_t len, uint32_t vel, int32_t oct)
+static void ed_pos_name(char *p, uint32_t pos)   /* a position: bar.beat */
 {
-    char s[40], *p = put_u(s, pos / 24u + 1u);
+    p = put_u(p, pos / 24u + 1u); p = put(p, "."); put_u(p, pos % 24u / 6u + 1u);
+}
+static void ed_len_name(char *p, uint32_t len)   /* 1/4, or 5/16 */
+{
     const char *ln = len_name(len);
-    p = put(p, "."); p = put_u(p, pos % 24u / 6u + 1u);
-    p = put(p, "  ");
-    if (ln) p = put(p, ln); else p = put(put_u(p, len / 6u), "/16");
-    p = put(p, "  V"); p = put_u(p, vel);
-    p = put(p, "  OCT"); put_oct(p, oct);
-    draw_text_box(0, 223, 240, &FONT_S, s, C_TXT, 1);
+    if (ln) put(p, ln); else put(put_u(p, len / 6u), "/16");
 }
 
-/* the arranger: the piece's list, 5 across, 6 rows in view; the last place: + (a fragment added there) */
-#define ARR_COLS 5u
-#define ARR_ROWS 6u
-#define ARR_W 48u
-#define ARR_H 24u
-#define ARR_Y (GRID_Y + 4u)
+/* the arranger: the piece's list, 4 across, 4 rows in view; the last place: + (a fragment added there) */
+#define ARR_COLS 4u
+#define ARR_ROWS 4u
+#define ARR_W 60u
+#define ARR_H 26u
+#define ARR_Y (HEAD_H + 4u)
 static void draw_arr_cell(uint32_t slot, uint32_t idx, uint32_t id, uint32_t kind, uint32_t curs, uint32_t occ)
 {   /* kind: 0 a fragment, 1 the + place, 2 nothing */
     char s[6];
@@ -719,8 +747,8 @@ static void draw_arr_cell(uint32_t slot, uint32_t idx, uint32_t id, uint32_t kin
     if (kind == 0u) {
         put_frag(s, id, 0);
         cv_rect(1, 1, (int32_t)ARR_W - 2, (int32_t)ARR_H - 2, occ ? RGB(60, 46, 10) : RGB(16, 16, 16));
-        cv_text((int32_t)ARR_W / 2 - text_w(&FONT_S, s) / 2, 4, &FONT_S, s, C_TXT);
-    } else if (kind == 1u) cv_text((int32_t)ARR_W / 2 - 4, 4, &FONT_S, "+", C_OFF);
+        cv_text((int32_t)ARR_W / 2 - text_w(&FONT_M, s) / 2, 3, &FONT_M, s, C_TXT);
+    } else if (kind == 1u) cv_text((int32_t)ARR_W / 2 - 5, 3, &FONT_M, "+", C_OFF);
     if (curs) cv_frame(0, 0, (int32_t)ARR_W, (int32_t)ARR_H, C_WHITE);
     (void)idx;
     cv_blit((slot % ARR_COLS) * ARR_W, ARR_Y + (slot / ARR_COLS) * ARR_H);
@@ -728,64 +756,68 @@ static void draw_arr_cell(uint32_t slot, uint32_t idx, uint32_t id, uint32_t kin
 
 /* K4 on SETTINGS, in this order: all wait on the last, every voice plays out, each again from the first */
 static const uint8_t END_ORDER[3] = {INC_END_ALL, INC_END_EACH, INC_END_LOOP};
-static const char *const END_NAME[3] = {"K4 END  EVERY VOICE OUT", "K4 END  AFTER THE LAST", "K4 END  LOOP FROM THE TOP"};
+static const char *const END_NAME[3] = {"EVERY VOICE OUT", "AFTER THE LAST", "LOOP FROM THE TOP"};   /* (by inc_end) */
+static const char *const END_SHORT[3] = {"EACH", "LAST", "LOOP"};
+static void draw_head3_set(void) { draw_line(TITLE_H + ROW_H, "SETTINGS", C_WHITE, "", C_TXT); }
 static void draw_settings(void)
 {
     char s[40], *p;
-    lcd_fill(0, GRID_Y, 240, 240u - GRID_Y, C_BLACK);
-    draw_text_box(0, GRID_Y + 6u, 240, &FONT_S, "SETTINGS", C_ACC, 1);
-    draw_text_box(0, GRID_Y + 34u, 240, &FONT_S, set.pulse ? "K1 PULSE  ON" : "K1 PULSE  OFF", C_TXT, 1);
-    draw_text_box(0, GRID_Y + 54u, 240, &FONT_S, set.autoadv ? "K2 AUTO  ON" : "K2 AUTO  OFF", C_TXT, 1);
-    draw_text_box(0, GRID_Y + 74u, 240, &FONT_S, set.sync_int ? "K3 SYNC  INTERNAL" : "K3 SYNC  AUTO", C_TXT, 1);
-    draw_text_box(0, GRID_Y + 94u, 240, &FONT_S, END_NAME[set.ending <= INC_END_LOOP ? set.ending : 0u], C_TXT, 1);
+    uint32_t e = set.ending <= INC_END_LOOP ? set.ending : 0u;
+    lcd_fill(0, HEAD_H, 240, FOOT_Y - HEAD_H, C_BLACK);
+    draw_text_box(0, HEAD_H + 2u, 240, &FONT_S, "THE PIECE ENDS", C_OFF, 1);
+    draw_text_box(0, HEAD_H + 18u, 240, &FONT_M, END_NAME[e], C_TXT, 1);
     p = put(s, "DSP "); p = put_u(p, isr_us_max); put(p, " US OF 5800");
-    draw_text_box(0, GRID_Y + 122u, 240, &FONT_S, s, C_OFF, 1);
-    draw_text_box(0, GRID_Y + 142u, 240, &FONT_S, APP_NAME, C_ACC, 1);
-    draw_text_box(0, GRID_Y + 162u, 240, &FONT_S, "PIECES: WEB/MINIMALISM.HTML", C_OFF, 1);
+    draw_text_box(0, HEAD_H + 46u, 240, &FONT_M, s, C_OFF, 1);
+    draw_text_box(0, HEAD_H + 68u, 240, &FONT_M, APP_NAME, C_ACC, 1);
+    draw_text_box(0, HEAD_H + 92u, 240, &FONT_S, "PIECES: WEB/MINIMALISM.HTML", C_OFF, 1);
 }
 
-/* SAVE / LOAD: what (an ENSEMBLE, a PIECE, a FRAGMENT), saved to which slot or loaded from which */
+/* SAVE / LOAD. The head's third line says which (SAVE or LOAD, lit), the page lists the three things (an ENSEMBLE, a
+ * PIECE, a FRAGMENT), the chosen one on a bar with the slot it goes to (or comes from); under it, what is there now, what
+ * would happen and what to press. SELECT: the thing (past FRAGMENT: the other side); ALGORITHM: the slot; SAVE: do it */
 enum { SV_ENS, SV_PIECE, SV_FRAG, LD_ENS, LD_PIECE, LD_FRAG, SV_N };
-static void draw_save(uint32_t what, uint32_t to, uint32_t ed_src, uint32_t fed, uint32_t ped, uint32_t ened)
+static void draw_save(uint32_t what, const uint32_t *to_of, uint32_t ed_src, uint32_t fed, uint32_t ped, uint32_t ened)
 {
     static const char *const WHAT[3] = {"ENSEMBLE", "PIECE", "FRAGMENT"};
     char a[24], b[24], *p;
     const char *st;
-    uint32_t i, ld = what >= LD_ENS;
-    lcd_fill(0, GRID_Y, 240, 240u - GRID_Y, C_BLACK);
-    draw_text_box(0, GRID_Y + 6u, 120, &FONT_S, "SAVE", ld ? C_OFF : C_ACC, 1);
-    draw_text_box(120, GRID_Y + 6u, 120, &FONT_S, "LOAD", ld ? C_ACC : C_OFF, 1);
-    for (i = 0; i < SV_N; i++)
-        draw_text_box(i < LD_ENS ? 0u : 120u, GRID_Y + 30u + (i % 3u) * 18u, 120, &FONT_S, WHAT[i % 3u], i == what ? C_WHITE : C_DARK, 1);
+    uint32_t i, ld = what >= LD_ENS, kind = what % 3u, to = to_of[what];
+    lcd_fill(0, HEAD_H, 240, 240u - HEAD_H, C_BLACK);
+    for (i = 0; i < 3u; i++) {                  /* the three: each with its slot */
+        uint32_t k = to_of[(ld ? LD_ENS : SV_ENS) + i], on = i == kind;
+        int32_t y = (int32_t)(HEAD_H + 4u + i * 22u);
+        cv_begin(240, 22, on ? C_ACC : C_BLACK);
+        cv_text(6, 1, &FONT_M, WHAT[i], on ? C_BLACK : C_OFF);
+        if (i == 0u) { p = put_u(put(b, "E"), k + 1u); p = put(p, " "); put(p, set.e[k].name); }
+        else if (i == 1u) put_piece(b, k);
+        else put_frag(b, INC_ID_USER + k, 1);
+        cv_text(234 - text_w(&FONT_M, b), 1, &FONT_M, b, on ? C_BLACK : C_OFF);
+        cv_blit(0, (uint32_t)y);
+    }
     if (what == SV_ENS) {
         p = put_u(put(a, "E"), set.ens + 1u); p = put(p, " "); p = put(p, cur.name); if (ened) put(p, "*");
-        p = put_u(put(b, "TO E"), to + 1u); p = put(p, " "); put(p, set.e[to].name);
         st = to == set.ens ? "INTO ITSELF" : "REPLACES IT";   /* (an ensemble slot is never empty) */
     } else if (what == SV_PIECE) {
         p = put_piece(a, set.piece); if (ped) put(p, "*");
-        put_piece(put(b, "TO "), to);
         st = !pcs.pc[to - 1u].n ? "AN EMPTY SLOT" : to == set.piece ? "INTO ITSELF" : "REPLACES IT";   /* (to: 1..8) */
     } else if (what == SV_FRAG) {
         p = put_frag(a, ed_src, 1); if (fed) put(p, "*");
-        put_frag(put(b, "TO "), INC_ID_USER + to, 1);
         st = !inc_ulen(to) ? "AN EMPTY SLOT" : INC_ID_USER + to == ed_src ? "INTO ITSELF" : "REPLACES IT";
     } else if (what == LD_ENS) {
         p = put_u(put(a, "E"), set.ens + 1u); p = put(p, " "); p = put(p, cur.name); if (ened) put(p, "*");
-        p = put_u(put(b, "LOAD E"), to + 1u); p = put(p, " "); put(p, set.e[to].name);
         st = ened ? "ITS EDITS ARE LET GO" : "";
     } else if (what == LD_PIECE) {
         p = put_piece(a, set.piece); if (ped) put(p, "*");
-        put_piece(put(b, "LOAD "), to);
         st = ped ? "ITS EDITS ARE LET GO" : !pcs.pc[to - 1u].n ? "AN EMPTY PIECE" : "FROM THE TOP";
     } else {
         p = put_frag(a, ed_src, 1); if (fed) put(p, "*");
-        put_frag(put(b, "LOAD "), to, 1);
         st = fed ? "ITS EDITS ARE LET GO" : "INTO THE EDITOR";
     }
-    draw_text_box(0, GRID_Y + 96u, 240, &FONT_S, a, C_TXT, 1);
-    draw_text_box(0, GRID_Y + 116u, 240, &FONT_S, b, C_ACC, 1);
-    draw_text_box(0, GRID_Y + 136u, 240, &FONT_S, st, C_OFF, 1);
-    draw_text_box(0, 223, 240, &FONT_S, "SEL WHAT  ALGO SLOT  SAVE", C_OFF, 1);
+    put(put(b, ld ? "NOW  " : "SAVING  "), a);
+    draw_text_box(0, HEAD_H + 4u + 3u * 22u + 6u, 240, &FONT_M, b, C_TXT, 1);
+    draw_text_box(0, HEAD_H + 4u + 3u * 22u + 6u + 22u, 240, &FONT_S, "SELECT: WHAT  ALGO: SLOT", C_OFF, 1);
+    draw_text_box(0, FOOT_Y + 3u, 240, &FONT_M, st, C_ACC, 1);
+    draw_text_box(0, FOOT_Y + 3u + ROW_H, 240, &FONT_M, ld ? "PRESS SAVE TO LOAD" : "PRESS SAVE TO SAVE", C_WHITE, 1);
 }
 
 /* HELP (HOME held 5 s): a page for each page, SELECT steps through them */
@@ -797,7 +829,7 @@ static const char *const HELP_TEXT[NHELP][HELP_LINES] = {
     {"GLO AGAIN  THE NEXT 4", "K1-K4      THEIR LEVELS", "WHITE KEY  MUTE ITS VOICE", "SEQ+KEY    SOLO", "SELECT     THE VOICE", "", "A LEVEL SENDS CC 7 ON ITS", "CHANNEL. A MUTED VOICE PLAYS", "ON, UNHEARD AND NO MIDI.", "", "HOME       BACK"},
     {"K1 THE PIECE 1-8", "K2 ITS VOICES 1-16", "K4 TEMPO", "SELECT     A PLACE (+: ADD)", "ALGORITHM  ITS FRAGMENT", "OCT-       TAKE IT OUT", "OCT+       COPY IT AFTER", "SEQ        EDIT IT", "           (ON +: A NEW ONE)", "SAVE SAVE  KEEP THE PIECE", "IN C, MIDI FILES: FROM THE", "WEB APP MINIMALISM.HTML"},
     {"SELECT     U1-U128", "ANY KEY    NOTE AT CURSOR", "K1 CURSOR  K2 LENGTH", "K3 VELOCITY", "K4 THE FRAGMENT LENGTH", "FX DELETE NOTE  ARP A REST", "OCT- OCT+  THE KEY OCTAVE", "ALGORITHM  THE SOUND HEARD", "PLAY       LOOP IT ALONE", "SAVE SAVE  KEEP IT", "SAVED TO ANOTHER SLOT:", "A COPY"},
-    {"SELECT     WHAT:", "  SAVE ENSEMBLE PIECE FRAG", "  LOAD ENSEMBLE PIECE FRAG", "ALGORITHM  THE SLOT", "SAVE AGAIN DO IT", "OTHERS     CANCEL", "", "SAVED TO ANOTHER SLOT: COPY", "A LOAD LETS EDITS GO", "* MARKS UNSAVED EDITS", "FLASH IS WRITTEN AT STOP"},
+    {"SELECT     WHAT: ENSEMBLE,", "           PIECE, FRAGMENT;", "           PAST LAST: LOAD", "ALGORITHM  THE SLOT", "SAVE AGAIN DO IT", "OTHERS     CANCEL", "", "SAVED TO ANOTHER SLOT: COPY", "A LOAD LETS EDITS GO", "* MARKS UNSAVED EDITS", "FLASH IS WRITTEN AT STOP"},
     {"K1         PULSE ON/OFF", "K2         AUTO: PLAYERS", "           MOVE ON ALONE", "K3         SYNC AUTO/INT", "K4 END     AFTER THE LAST/", "           EVERY VOICE/LOOP", "MIDI OUT   VOICE N ON CH N", "           KITS: GM DRUMS", "MIDI IN    A CLOCK LEADS,", "           START: THE TOP", "MASTER     VOLUME", "HOLD HOME 5 S  THIS HELP"},
 };
 /* the last HELP page: CREDITS, Foundation's standard Credits page (framework/render.h) drawn with Dinghy's screen */
@@ -981,8 +1013,9 @@ static void app_main(void)
     static inc_ufrag_t tmp_f;
     static inc_piece_t tmp_p;
     /* the screen draws only what changed: a Foundation display state (framework/display.h) for each part of it */
-    static FmDisplayState h1_ds, h2_ds, h3_ds, set_ds, mix_ds, ed_ds, st_ds, sv_ds, help_ds, cell_ds[16], strip_ds[4],
+    static FmDisplayState h1_ds, h2_ds, h3_ds, set_ds, mix_ds, ed_ds, ft_ds, sv_ds, help_ds, cell_ds[16], strip_ds[4],
                           arr_ds[ARR_COLS * ARR_ROWS];
+    static char ft_lab[4][8], ft_val[4][8];
     static const uint8_t KN[4] = {ENC_KNOB1, ENC_KNOB2, ENC_KNOB3, ENC_KNOB4};
     static const uint8_t PG_ORDER[5] = {BTN_SEQ, BTN_SEL, BTN_GLO, BTN_EDIT, BTN_HOME};   /* (as they are taken) */
     static const uint8_t LED_BTNS[12] = {BTN_HOME, BTN_GLO, BTN_EDIT, BTN_SEQ, BTN_SEL, BTN_SAVE, BTN_PLAY, BTN_REC,
@@ -1425,36 +1458,71 @@ static void app_main(void)
         /* the screen: only what changed */
         if (redraw) {
             redraw = 0;
-            lcd_fill(0, GRID_Y, 240, 240u - GRID_Y, C_BLACK);
+            lcd_fill(0, HEAD_H, 240, 240u - HEAD_H, C_BLACK);
             {
-                FmDisplayState *all[] = {&h1_ds, &h2_ds, &h3_ds, &set_ds, &mix_ds, &ed_ds, &st_ds, &sv_ds, &help_ds};
+                FmDisplayState *all[] = {&h1_ds, &h2_ds, &h3_ds, &set_ds, &mix_ds, &ed_ds, &ft_ds, &sv_ds, &help_ds};
                 for (w = 0; w < sizeof all / sizeof all[0]; w++) fm_display_invalidate(all[w]);
             }
             for (w = 0; w < 16u; w++) fm_display_invalidate(&cell_ds[w]);
             for (w = 0; w < 4u; w++) fm_display_invalidate(&strip_ds[w]);
             for (w = 0; w < ARR_COLS * ARR_ROWS; w++) fm_display_invalidate(&arr_ds[w]);
             dot_drawn = 0; ph_drawn = 0;
-            if (page == PG_ARR) draw_text_box(0, 223, 240, &FONT_S, "K1 PIECE K2 VOICES  OCT-+", C_OFF, 1);
         }
         if (page == PG_HELP) {
             if (fm_display_should_redraw(&help_ds, help_t)) draw_help(help_t);
             goto drawn;
         }
-        st = run | (uint32_t)clk_ext() << 1 | inc_finished << 2 | ped << 3 | (uint32_t)set.piece << 4 | clock_bpm10() << 8;
-        if (fm_display_should_redraw(&h1_ds, st)) { draw_head1(run, (uint32_t)clk_ext(), clock_bpm10(), inc_finished, ped); }
-        st = set.ens | ened << 3 | (uint32_t)set.rep_min << 4 | (uint32_t)set.rep_max << 11 | (uint32_t)set.spread << 18 |
-             (msg_n & 0x3Fu) << 25 | (msg != 0) << 31;
-        if (fm_display_should_redraw(&h2_ds, st)) { draw_head2(ened, msg); }
+        st = ped << 3 | (uint32_t)set.piece << 4;
+        if (fm_display_should_redraw(&h1_ds, st)) { draw_head1(ped); }
+        st = run | (uint32_t)clk_ext() << 1 | inc_finished << 2 | set.ens << 3 | ened << 7 | (msg_n & 0x3Fu) << 8 | (msg != 0) << 14;
+        if (fm_display_should_redraw(&h2_ds, st)) { draw_head2(run, (uint32_t)clk_ext(), inc_finished, ened, msg); }
         if (page == PG_ED) {
-            st = 1u << 31 | ed_src | (uint32_t)aud_instr << 7 | fed << 12 | (uint32_t)inc_edit.len << 13;
-            if (fm_display_should_redraw(&h3_ds, st)) { draw_head3_ed(ed_src, aud_instr, fed, inc_edit.len); }
+            st = 1u << 31 | ed_src | (uint32_t)aud_instr << 9 | fed << 14 | (uint32_t)(ed_oct + 3) << 15;
+            if (fm_display_should_redraw(&h3_ds, st)) { draw_head3_ed(ed_src, aud_instr, fed, ed_oct); }
         } else if (page == PG_ARR) {
-            st = 1u << 30 | inc_piece.n | (uint32_t)inc_piece.voices << 8;
+            st = 1u << 30 | inc_piece.n | (uint32_t)inc_piece.voices << 12;
             if (fm_display_should_redraw(&h3_ds, st)) { draw_head3_arr(inc_piece.n, inc_piece.voices); }
-        } else if (page != PG_SAVE) {
+        } else if (page == PG_SAVE) {
+            if (fm_display_should_redraw(&h3_ds, 0xFFFFFFF0u | (sv_what >= LD_ENS))) draw_head3_save(sv_what >= LD_ENS);
+        } else if (page == PG_MIX) {
+            if (fm_display_should_redraw(&h3_ds, 0xFFFFFF00u | mix_page)) draw_mix_title(mix_page);
+        } else if (page == PG_SET) {
+            if (fm_display_should_redraw(&h3_ds, 0xFFFFFFF8u)) draw_head3_set();
+        } else {
             st = sel | (uint32_t)cur.instr[sel] << 4 | (uint32_t)(cur.oct[sel] + 3) << 9;
             if (fm_display_should_redraw(&h3_ds, st)) { draw_head3(sel); }
-        } else if (fm_display_should_redraw(&h3_ds, 0xFFFFFFFEu)) { draw_line(42, "", C_TXT, "", C_TXT); }   /* (SAVE: blank) */
+        }
+        if (page != PG_SAVE) {                  /* K1..K4: what each does now, and its value */
+            uint32_t ons = 15u, hs = 2166136261u;
+            char (*lb)[8] = ft_lab, (*vl)[8] = ft_val;
+            for (w = 0; w < 4u; w++) lb[w][0] = vl[w][0] = 0;
+            if (page == PG_HOME) {
+                put(lb[0], "FEW"); put_u(vl[0], set.rep_min);
+                put(lb[1], "MOST"); put_u(vl[1], set.rep_max);
+                put(lb[2], "SPRD"); put_u(vl[2], set.spread);
+                put(lb[3], "TEMPO"); put_u(vl[3], (clock_bpm10() + 5u) / 10u);
+            } else if (page == PG_MIX) {
+                for (w = 0; w < 4u; w++) { put_u(put(lb[w], "V"), mix_page * 4u + w + 1u); put_u(vl[w], cur.level[mix_page * 4u + w]); }
+            } else if (page == PG_ED) {
+                int i = frag_at(&inc_edit, ed_pos);
+                put(lb[0], "CURS"); ed_pos_name(vl[0], ed_pos);
+                put(lb[1], "LEN"); ed_len_name(vl[1], i >= 0 ? inc_edit.ev[i].dur : ed_len);
+                put(lb[2], "VEL"); put_u(vl[2], i >= 0 ? inc_edit.ev[i].vel : ed_vel);
+                put(lb[3], "FRAG"); put(put_u(vl[3], inc_edit.len / INC_EIGHTH), "/8");
+            } else if (page == PG_ARR) {
+                put(lb[0], "PIECE"); put_u(vl[0], set.piece);
+                put(lb[1], "VOICE"); put_u(vl[1], inc_piece.voices);
+                put(lb[3], "TEMPO"); put_u(vl[3], (clock_bpm10() + 5u) / 10u);
+                ons = 11u;
+            } else {
+                put(lb[0], "PULSE"); put(vl[0], set.pulse ? "ON" : "OFF");
+                put(lb[1], "AUTO"); put(vl[1], set.autoadv ? "ON" : "OFF");
+                put(lb[2], "SYNC"); put(vl[2], set.sync_int ? "INT" : "AUTO");
+                put(lb[3], "END"); put(vl[3], END_SHORT[set.ending <= INC_END_LOOP ? set.ending : 0u]);
+            }
+            for (w = 0; w < 4u; w++) hs = str_hash(str_hash(hs, lb[w]), vl[w]);
+            if (fm_display_should_redraw(&ft_ds, hs ^ ons)) draw_foot((const char (*)[8])lb, (const char (*)[8])vl, ons);
+        }
         if (page == PG_HOME) {
             uint32_t dots = 0, fresh = inc_reset_req != inc_reset_seen;   /* (from the top, not yet begun: all wait) */
             for (w = 0; w < 16u; w++) {
@@ -1473,7 +1541,6 @@ static void app_main(void)
                 if ((dots ^ dot_drawn) >> w & 1u) draw_dot(w, dots >> w & 1u);
             dot_drawn = dots;
         } else if (page == PG_MIX) {
-            if (fm_display_should_redraw(&mix_ds, mix_page)) draw_mix_title(mix_page);
             for (w = 0; w < 4u; w++) {
                 uint32_t p = mix_page * 4u + w;
                 uint32_t sig = p | (uint32_t)cur.level[p] << 4 | (sil >> p & 1u) << 11 | (cur.mute >> p & 1u) << 12 |
@@ -1483,10 +1550,7 @@ static void app_main(void)
         } else if (page == PG_ED) {
             uint32_t x = 0, lo = (uint32_t)((int32_t)KEY_LO + 12 * ed_oct - 2);   /* (the keys and a little more) */
             uint32_t h = frag_hash(&inc_edit) ^ (ed_pos * 2654435761u) ^ (ed_len << 20) ^ ((uint32_t)(ed_oct + 3) << 28);
-            int i = frag_at(&inc_edit, ed_pos);
             if (fm_display_should_redraw(&ed_ds, h)) { draw_roll(&inc_edit, lo, ed_pos, ed_len); ph_drawn = ~0u; }
-            st = ed_pos | (i >= 0 ? inc_edit.ev[i].dur : ed_len) << 10 | (i >= 0 ? inc_edit.ev[i].vel : ed_vel) << 20 | (uint32_t)(ed_oct + 3) << 28;
-            if (fm_display_should_redraw(&st_ds, st)) { draw_ed_status(ed_pos, i >= 0 ? inc_edit.ev[i].dur : ed_len, i >= 0 ? inc_edit.ev[i].vel : ed_vel, ed_oct); }
             if (inc_audition && run) {          /* (the playhead: a pass of the fragment fills the strip) */
                 uint32_t len = inc_edit.len ? inc_edit.len : INC_EIGHTH;
                 x = (inc_aud_pos + 1u) * ROLL_W / len;
@@ -1506,8 +1570,8 @@ static void app_main(void)
                 if (fm_display_should_redraw(&arr_ds[s], sig)) { draw_arr_cell(s, idx, id, kind, curs, occ); }
             }
         } else if (page == PG_SAVE) {
-            uint32_t sig = sv_what | sv_to[sv_what] << 3 | fed << 10 | ped << 11 | ened << 12;
-            if (fm_display_should_redraw(&sv_ds, sig)) { draw_save(sv_what, sv_to[sv_what], ed_src, fed, ped, ened); }
+            uint32_t sig = sv_what | sv_to[sv_what] << 3 | fed << 10 | ped << 11 | ened << 12 | (uint32_t)set.ens << 13 | (uint32_t)set.piece << 16;
+            if (fm_display_should_redraw(&sv_ds, sig)) { draw_save(sv_what, sv_to, ed_src, fed, ped, ened); }
         } else {
             uint32_t sig = set.pulse | set.autoadv << 1 | set.sync_int << 2 | (uint32_t)set.ending << 3 | (isr_us_max / 50u) << 5;
             if (fm_display_should_redraw(&set_ds, sig)) draw_settings();

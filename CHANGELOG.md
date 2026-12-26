@@ -15,6 +15,11 @@ for 16 players and a pulse, on Dinghy 0.6.1.
   has a 7th page, CREDITS, from its Credits renderer. Everything else looks, sounds and lights as before, frame for
   frame on the host. One fix: ARP no longer stays lit in the editor after a play-through. The platform is still
   Dinghy's. `tests/run_tests.sh` runs Foundation's framework tests and `tests/scripts/pages.txt`.
+- **The screen, overhauled:** a bigger letter (FONT_M, 10 x 20, from misc-fixed, public domain; `tools/gen_font_m.py`),
+  the piece's title big and centred, and under every page two rows for K1-K4: what each does now and its value. HOME's
+  players are two rows of 8 (V1-V8, V9-V16), half as tall. SAVE / LOAD: SAVE and LOAD lit at the top, the three things
+  listed with their slots, the chosen one on a bar, and what happens and what to press at the foot. The arranger is
+  4 across; the editor's status line moved to the K rows. HELP keeps the small letter.
 - The update screen (the loader's) no longer shows thefirmwarehub.com at the foot.
 - **The web app, `web/minimalism.html`:** one page, in the releases next to the packages. It sends Riley's In C, or
   any MIDI file chopped into fragments (a track's channel; chords to one note; every beat, 1–8 bars or at the rests;
