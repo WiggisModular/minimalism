@@ -11,6 +11,9 @@ follows below its own heading.
   MINIMALISM (on the site: the newest release in one click; anywhere: a `.fwsc` you choose), finishes an interrupted
   write, and goes back to the stock V15. `tests/flasher_test.mjs`: against a simulated FM-1; on a real one, its check
   step, the loader and its resume wrote 0.1 whole.
+- **A VIBE section in the web app:** the Vibe (`minimalism.wasm`, the plugin's `.zip`) from the site, and the VIBE
+  Playground to drop it on; once the hub lists it, the Playground opens it directly (the site's daily build reads the
+  Playground's list for its id).
 
 ## 0.1 – 2026-12-26
 

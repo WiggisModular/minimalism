@@ -64,6 +64,10 @@ Chrome, Edge, Firefox or Opera (Web MIDI with SysEx; Safari has none), and conne
 nothing to install; the releases carry it next to the packages. The site is built by `.github/workflows/pages.yml` from
 `main`, with the newest release's FM-1 package beside it.
 
+**VIBE:** MINIMALISM as a native Vibe (below, "VIBE FM"): download `minimalism.wasm` from the site and drop it onto
+the [VIBE Playground](https://play.thefirmwarehub.com/), or the `.zip` onto the VIBE FM VST. Once the hub lists it, the
+button opens it in the Playground directly (the site's daily build looks it up in the Playground's list).
+
 **Firmware** (the page's last section, Chrome or Edge): installs MINIMALISM on the FM-1 over USB-MIDI with Felucca's
 web installer, the same update as `tools/fm1_install.py`. On the site, **Install MINIMALISM** takes the newest release;
 anywhere, a `.fwsc` you choose. **Finish an interrupted write** picks up an install that was cut off (the FM-1 stays in

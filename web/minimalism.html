@@ -33,7 +33,8 @@ section h2 .n { display: inline-grid; place-items: center; width: 22px; height: 
 .small { font-size: 13px; }
 button, .btn { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
 button:hover:not(:disabled), .btn:hover { border-color: var(--muted); }
-button.primary { background: var(--acc); color: var(--acc-ink); border-color: var(--acc); font-weight: 600; }
+button.primary, .btn.primary { background: var(--acc); color: var(--acc-ink); border-color: var(--acc); font-weight: 600; }
+a.btn { text-decoration: none; display: inline-block; }
 button:disabled { opacity: .45; cursor: default; }
 input[type=text], input[type=number], select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
 input[type=number] { width: 72px; }
@@ -174,6 +175,28 @@ footer a { color: inherit; }
     </div>
     <div class="bar" style="margin-top:10px"><i id="prog"></i></div>
     <div class="log" id="log" style="margin-top:8px"></div>
+  </section>
+
+  <section id="vibeSec">
+    <h2>VIBE: MINIMALISM as a native Vibe</h2>
+    <p class="small muted" style="margin-top:0">The same ensemble, voices and sounds, built with the VIBE FM SDK: one
+      <code>.wasm</code> for the VIBE Playground in the browser, the VIBE FM VST plugin and the VIBE hardware. The DEMO
+      piece plays.</p>
+    <div class="row">
+      <a class="btn primary" id="vibePlay" href="https://play.thefirmwarehub.com/" target="_blank" rel="noopener">Open the VIBE Playground</a>
+      <a class="btn" id="vibeWasm" href="https://github.com/WiggisModular/minimalism/releases" target="_blank" rel="noopener">Download minimalism.wasm</a>
+      <a class="btn" id="vibeZip" href="https://github.com/WiggisModular/minimalism/releases" target="_blank" rel="noopener">For the VST plugin (.zip)</a>
+    </div>
+    <ol class="small" id="vibeSteps" style="margin:12px 0 0; padding-left:20px">
+      <li>Download <b>minimalism.wasm</b>.</li>
+      <li>Open the Playground and switch the VIBE on.</li>
+      <li>Drop the file onto the VIBE (or choose "Load your own" in its firmware list).</li>
+    </ol>
+    <p class="small" id="vibeDirect" style="margin:12px 0 0" hidden>The hub lists it: the Playground opens MINIMALISM directly.</p>
+    <p class="small muted" style="margin:12px 0 0"><b>Pads 1–16</b> the players (tap: next fragment; held 2 s: HOLD) ·
+      <b>PLAY · STOP · REC</b> start, stop, from the top · <b>A / B / DATA</b> a player, its instrument, the ensemble ·
+      <b>K1 K2 K3</b> the pages PLAY, MIX, SET · <b>F1–F6</b> NEXT HOLD MUTE SOLO OCT− OCT+ · <b>HOME</b> every control.
+      In the plugin the DAW's transport and tempo lead, and player <i>n</i> sends MIDI on channel <i>n</i>.</p>
   </section>
 
   <section id="fwSec">
@@ -1647,6 +1670,13 @@ if (typeof module !== "undefined") module.exports = Flasher;
     $("fwLatest").textContent = "Install MINIMALISM " + v.tag.replace(/^v/, "");
     $("fwLatestInfo").textContent = (v.product || "") + (v.date ? ", released " + v.date : "") + " · from this site";
     $("fwLatestRow").hidden = false;
+    if (v.vibe && v.vibe.wasm) { $("vibeWasm").href = "minimalism.wasm"; $("vibeWasm").setAttribute("download", "minimalism.wasm"); $("vibeWasm").removeAttribute("target"); }
+    if (v.vibe && v.vibe.zip) { $("vibeZip").href = "minimalism.zip"; $("vibeZip").setAttribute("download", "minimalism.zip"); $("vibeZip").removeAttribute("target"); }
+    if (v.playground) {                         /* listed on the hub: the Playground opens it by its id */
+      $("vibePlay").href = "https://play.thefirmwarehub.com/?fw=" + encodeURIComponent(v.playground);
+      $("vibePlay").textContent = "Play MINIMALISM in the VIBE Playground";
+      $("vibeSteps").hidden = true; $("vibeDirect").hidden = false;
+    }
   }).catch(() => {});
 })();
 </script>
