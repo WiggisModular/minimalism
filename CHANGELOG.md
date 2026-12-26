@@ -3,7 +3,7 @@
 Every MINIMALISM release. Identity: FM-1_1619143 (SMK-37 Pro_1619143, Elite_1619143, MKE-P37_1619143) for every release. Dinghy's history, which MINIMALISM is built on,
 follows below its own heading.
 
-## 0.1 – unreleased
+## 0.1 – 2026-12-26
 
 **MINIMALISM, first version** (called IN C while it was being made). Minimal music by the rules of Terry Riley's In C,
 for 16 players and a pulse, on Dinghy 0.6.1.
