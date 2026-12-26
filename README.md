@@ -107,6 +107,30 @@ MIDI clock sets the tempo, and START begins the piece from the top.
 **SMK-37:** `./build.sh --board smk37` builds the same firmware. The 16 pads are the players, and their colours show
 what each one is doing. It builds and passes the host tests but has not been tried on a unit yet.
 
+## VIBE FM
+
+`vibe/minimalism/` is MINIMALISM as a native Vibe, built with the [VIBE FM SDK](https://github.com/Vibe-FM-SDK/vibe-fm-sdk):
+one `.wasm` for the VIBE FM VST plugin, the browser Playground and the VIBE hardware. The ensemble, the voices and the
+sounds are the FM-1's (`inc_engine.h`, `inc_voice.h`, `inc_tables.h`, included as they are); the pages are new, for
+the 480 × 320 display. The DEMO piece plays (no score is in it).
+
+| | |
+| --- | --- |
+| **Pads 1–16** (and the lowest 16 keys) | The players, lit by what each one does (waiting, playing, HOLD, muted; white on each note). Tap: next fragment (stopped: the piece starts). Hold 2 s: HOLD |
+| **A / B / DATA** | A player / its instrument / the ensemble |
+| **K1 K2 K3** (or the tabs) | PLAY (all 16 players at once; encoders: fewest and most repeats, spread, tempo), MIX (16 levels; encoders: the selected player's four), SET (pulse, auto, ending, sync) |
+| **F1–F6** | The selected player: NEXT, HOLD, MUTE, SOLO, OCT−, OCT+ |
+| **PLAY · STOP · REC** | Start / stop / from the top |
+| **The DAW** | Every setting is a parameter; its transport starts and stops the piece and leads the tempo (SYNC AUTO); the players are its mixer (`mix_<n>_level`, `_mute`, `_solo`); player *n* sends MIDI on channel *n* |
+
+```
+git clone https://github.com/Vibe-FM-SDK/vibe-fm-sdk ~/vibe-fm-sdk     # and Zig 0.13.0
+VIBE_SDK=~/vibe-fm-sdk sh vibe/build.sh                               # -> vibe/build/minimalism.wasm, minimalism.zip
+node ~/vibe-fm-sdk/tools/vibe-check.mjs vibe/build/minimalism.wasm    # PASSED
+```
+
+Drop `minimalism.wasm` onto the [Playground](https://play.thefirmwarehub.com/), or `minimalism.zip` onto the VIBE FM VST window.
+
 ## Building and installing
 
 As for Dinghy. On Windows, use WSL. The first time:

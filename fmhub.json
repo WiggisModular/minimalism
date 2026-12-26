@@ -1,12 +1,12 @@
 {
-  "displayname": "MINIMALISM",
-  "what": "Minimal music by In C's rules for 16 players and a pulse, each on its own MIDI channel. A web app sends Terry Riley's In C, or any MIDI file chopped into fragments; write fragments, arrange your own pieces. 30 cheap-90s-keyboard instruments incl. 4 drum kits, 8 ensembles. The white keys are the players: tap to move one on, hold for HOLD.",
+  "what": "Minimal music by the rules of Terry Riley's In C: 16 players and a pulse, each on its own MIDI channel. The white keys are the players: tap one to move it on, hold for HOLD. A web app sends In C or any MIDI file cut into fragments. 30 cheap-90s-keyboard sounds, 4 drum kits, 8 ensembles.",
   "kinds": [
-    "sequencer",
-    "midi",
-    "generative"
+    "groove"
   ],
-  "image": "docs/card.png", 
+  "devices": [
+    "m-vave-fm-1"
+  ],
+  "image": "docs/card.png",
   "color": "#FFC440",
-  "sounds": "cheese"
+  "sounds": "none – all synthesised"
 }

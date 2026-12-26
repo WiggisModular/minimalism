@@ -21,6 +21,11 @@ for 16 players and a pulse, on Dinghy 0.6.1.
   listed with their slots, the chosen one on a bar, and what happens and what to press at the foot. The arranger is
   4 across; the editor's status line moved to the K rows. HELP keeps the small letter.
 - The update screen (the loader's) no longer shows thefirmwarehub.com at the foot.
+- **A native Vibe** (`vibe/minimalism/`, built with the VIBE FM SDK): the same ensemble, voices and sounds on the VIBE FM
+  plugin, the Playground and the VIBE hardware. The 16 RGB pads are the players, all 16 on one page, A / B / DATA the
+  player, its instrument, the ensemble; every setting a DAW parameter, the DAW's transport and tempo lead, the players
+  its mixer; MIDI out per player. `vibe/build.sh`; vibe-check PASSED.
+- `fmhub.json` as the Firmware Hub reads it: kind `groove`, the FM-1 (the SMK-37 once it has been tried on a unit), sounds all synthesised.
 - **The web app, `web/minimalism.html`:** one page, in the releases next to the packages. It sends Riley's In C, or
   any MIDI file chopped into fragments (a track's channel; chords to one note; every beat, 1–8 bars or at the rests;
   cuts added by a click), into the FM-1's slots and a piece, over Web MIDI SysEx while it plays, or as a .syx file.

@@ -25,6 +25,7 @@ complete source under the same licence too.
 | The screen mirror: `firmware/src/screen_mirror/` (`screen_mirror.c`, `.h`), Copyright (c) 2026 Patrick F. Kellogg, for his [FM-1 Mirror](https://github.com/pfkellogg/fm1-mirror) app | MIT | `firmware/src/screen_mirror/LICENSE` |
 | *In C* (1964) by Terry Riley: the 53 fragments, transcribed into the web app, `web/minimalism.html` (its `in-c-score` block, the only copy in this tree; the firmware has none), after [teropa/in-c](https://github.com/teropa/in-c) `src/score.json` (Copyright (c) Tero Parviainen) | the transcription ISC; the composition is Terry Riley's | <https://github.com/teropa/in-c/blob/master/LICENSE.md> |
 | Terminus font 8x16 (ter-u16n), rendered into `firmware/gen/felucca_font.h` | SIL OFL 1.1 | `assets/fonts/Terminus-LICENSE.txt` |
+| The VIBE FM SDK (`sdk/` of [Vibe-FM-SDK/vibe-fm-sdk](https://github.com/Vibe-FM-SDK/vibe-fm-sdk)), Copyright 2026 Sven Trogus (zvenson): not in this tree; `vibe/build.sh` compiles its `vibe_sdk.c` and `vibe_font.c` (glyphs from Roboto Condensed and Archivo) into `minimalism.wasm` beside `vibe/minimalism/` (GPL-3.0-only, the MINIMALISM authors) | Apache-2.0 (compatible with GPL-3.0); the fonts SIL OFL 1.1 | `vibe/sdk-licences/` (its LICENSE, NOTICE, LICENSE-FONTS) |
 | JieLi AC79 SDK: `uboot.boot`, `cfg_tool.bin`, `eq_cfg_hw.bin` are read from your SDK checkout at build time and placed in the package; no SDK files are in this tree | Apache-2.0 | <https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK> |
 
 ## The logo
@@ -33,6 +34,7 @@ complete source under the same licence too.
 
 ## Trademarks
 
+"VIBE FM" is a trademark of Sven Trogus; the Vibe is "built with the VIBE FM SDK", nothing more.
 "Foundation" is BridgeTech Agent Lab's; MINIMALISM uses its framework and is not made or endorsed by its authors.
 "Felucca" and "Hügelton Instruments" are names of Hügelton Instruments; "M-VAVE", "FM-1", "SMK-37" and "MKE-P37"
 belong to their owners. MINIMALISM and Dinghy are not made or endorsed by them.
