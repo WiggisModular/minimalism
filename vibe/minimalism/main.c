@@ -14,13 +14,18 @@
  *   PLAY           starts / stops (places stay); at the end: from the top. REC: from the top. STOP: stops
  *   A / B / DATA   the selected player / its instrument (26 that play the notes, 4 drum kits) / the ensemble (E1..E8);
  *                  on ARRANGE: the place / the fragment there
- *   K1 K2 K3 K4    the pages PLAY, MIX, SET, ARRANGE (or tap the tabs); RETURN: PLAY
+ *   K1 .. K5       the pages PLAY, MIX, SET, ARRANGE, CHOP (or tap the tabs); RETURN: PLAY
  *   PLAY page      encoders 1..4: the fewest repeats, the most repeats, the spread, the tempo
  *   MIX page       encoders 1..4: the levels of the selected player's group of four
  *   SET page       encoders 1..4: the pulse, auto (players move on by themselves), the ending, sync
  *   ARRANGE page   encoders 1..4: the piece (1..8, from the top), its voices, the place, the fragment there. F1 OUT
  *                  (the place out), F2 COPY (a copy after it), F3 ADD (a place at the end), F4 TOP, F5 SAVE, F6 LOAD.
  *                  A number in a place: the players that are there. * after the piece: edits not saved yet
+ *   CHOP page      a MIDI file into a PIECE (chop_page.h). The files: A chooses, F1 opens, F2 up, F3 adds a folder.
+ *                  The voice as a piano roll: encoders 1..4 the voice, how often it is cut, the cursor (by beats), the
+ *                  PIECE it goes to; A the cursor by 16ths, B transposes (OCT - / + by octaves), LEFT / RIGHT from cut
+ *                  to cut. F1 a cut here on / off, F2 hear the fragment (looped), F3 the grid, F4 which note of a
+ *                  chord, F5 MAKE the piece, F6 the files. DATA stays the ensembles'
  *   MENU           SAVE / LOAD an ENSEMBLE or a PIECE into / from a slot: A the thing, B (or encoder 1) the slot,
  *                  ENTER does it, RETURN goes back. A save of a piece to another slot is a copy
  *   F1..F6         the selected player: NEXT, HOLD, MUTE, SOLO; F5 SAVE and F6 LOAD open the menu (OCT - / + the octave)
@@ -30,8 +35,8 @@
  *                  leads the tempo (SYNC AUTO); the 16 players are its mixer (mix_<n>_level / _mute / _solo)
  *
  * What is kept: ensembles.bin (E1..E8), pieces.bin (PIECE 1..8) on a SAVE; work.bin (the piece being worked on, with
- * its edits) when the host asks (VIBE_EV_SAVE: a DAW saves its project, the VIBE switches off). The fragments are the
- * DEMO's: the pool is not kept.
+ * its edits) when the host asks (VIBE_EV_SAVE: a DAW saves its project, the VIBE switches off); pool.bin (the
+ * fragments: the DEMO's and the chopped ones) on a CHOP page's MAKE.
  *
  * The engine runs at 44.1 kHz, as on the FM-1, and is resampled to the host's rate. Two flows (VIBE_PARALLEL_AUDIO):
  * the engine's requests are 8- and 32-bit values with one writer each, as they were between the FM-1's main loop and
@@ -47,6 +52,7 @@ VIBE_PARALLEL_AUDIO
 static void app_sound(uint32_t p, uint32_t note, uint32_t vel);
 #define INC_SOUND(p, note, vel) app_sound(p, note, vel)
 #include "../../firmware/src/inc_engine.h"
+#include "chop.h"
 
 #define FS_ENGINE 44100u
 #define ACCENT 0xFFC440u
@@ -133,6 +139,7 @@ static volatile uint32_t a_tempo = 120, a_sync_int, a_run_req, a_run_want;
 static volatile uint32_t a_running, a_host;     /* (the audio writes: the display shows them) */
 static volatile float a_bpm = 120;
 static uint8_t midi_sent[16];
+static volatile uint32_t aud_sel;               /* the player whose sound a fragment is heard with (CHOP) */
 static int cur_frame;                           /* the host frame the engine is at (MIDI out, sample-exact) */
 
 static uint32_t instr_snd(uint32_t ins, uint32_t note)
@@ -142,6 +149,7 @@ static uint32_t instr_snd(uint32_t ins, uint32_t note)
 static void app_sound(uint32_t p, uint32_t note, uint32_t vel)   /* (the audio flow: from inc_tick) */
 {
     if (p == INC_PULSE) { if (vel) iv_note(p, INC_SND_PULSE, note, vel); else iv_off(p); return; }
+    if (p == INC_AUD) { if (vel) iv_note(p, instr_snd(voice_instr[aud_sel], note), note, vel); else iv_off(p); return; }
     if (p >= 16u) { if (!vel) iv_off(p); return; }
     if (vel) {
         uint32_t ins = voice_instr[p], mnote = note;
@@ -157,7 +165,7 @@ static void app_sound(uint32_t p, uint32_t note, uint32_t vel)   /* (the audio f
 
 /* ---- the control flow's state */
 static uint32_t sel;                            /* the selected player */
-static int page, help, menu;                    /* 0 PLAY, 1 MIX, 2 SET, 3 ARRANGE; HOME's overview; the SAVE / LOAD menu */
+static int page, help, menu;                    /* 0 PLAY, 1 MIX, 2 SET, 3 ARRANGE, 4 CHOP; HOME's; the SAVE / LOAD menu */
 static int menu_row, menu_slot[4];              /* the SAVE / LOAD menu: its row, the slot of each row (1..8) */
 static char toast[28];
 static uint64_t toast_t;
@@ -195,6 +203,9 @@ static void apply(void)                         /* the parameters into the engin
     a_sync_int = (uint32_t)pi(P_SYNC);
     sel = (uint32_t)pi(P_SELECT) - 1u;
     if (sel > 15u) sel = 0;
+    aud_sel = sel;
+    iv_level[INC_AUD] = 20000u;
+    inc_aud_transpose = (int8_t)(voice_instr[sel] < INC_NMELODIC ? 12 * INC_SND[voice_instr[sel]].oct : 0);
 }
 /* ---- the ensembles and the pieces, and what is kept (vibe_store_*: the DAW project, the browser, the VIBE's card) */
 typedef struct { uint8_t instr[16]; int8_t oct[16]; uint8_t level[16]; uint16_t mute, solo; } ens_t;
@@ -326,6 +337,16 @@ static int save_work(void)                      /* the piece being worked on, wi
     work_file.magic = FMAGIC; work_file.piece = (uint32_t)cur_piece; work_file.pc = inc_piece;
     return vibe_store_write("work.bin", &work_file, (int)sizeof work_file);
 }
+static int save_pool(void) { return vibe_store_write("pool.bin", &inc_store, (int)sizeof inc_store); }
+static void pool_restore(void)                  /* the fragments as kept, checked; the DEMO's over them */
+{
+    static inc_ufrag_t u;
+    uint32_t s;
+    if (!store_get("pool.bin", &inc_store, (int)sizeof inc_store)) { memset(&inc_store, 0, sizeof inc_store); inc_offsets(); return; }
+    inc_offsets();
+    for (s = 0; s < INC_NUSER; s++)
+        if (inc_store.n[s]) { inc_uget(s, &u); inc_frag_check(&u); inc_uset(s, &u); }
+}
 static void restore(void)                       /* what was kept: the ensembles, the pieces, the piece being worked on */
 {
     int i;
@@ -374,6 +395,7 @@ static void demo_pool(void)
     }
 }
 
+static void cp_dropped(void);                   /* (chop_page.h) */
 void vibe_on_init(float sample_rate)
 {
     sr = sample_rate > 1000.0f ? sample_rate : 48000.0f;
@@ -383,6 +405,7 @@ void vibe_on_init(float sample_rate)
     vibe_params(PRM, P_N);
     vibe_param_groups(PGROUP);
     vibe_editor_accent(ACCENT);
+    pool_restore();
     demo_pool();
     restore();
     piece_changed();
@@ -390,9 +413,11 @@ void vibe_on_init(float sample_rate)
     pset(P_PIECE, (float)cur_piece);
     apply();
     vf_mode(VF_ON_HOLD);                        /* DATA has a job (the ensemble): ENTER held = FOCUS */
-    vf_clicks(1);
+    /* (no vf_clicks: a click on a value would switch FOCUS on and take DATA away from the ensembles) */
     vibe_label(VB_K1, "PLAY"); vibe_label(VB_K2, "MIX"); vibe_label(VB_K3, "SET"); vibe_label(VB_K4, "ARRANGE");
+    vibe_label(VB_K5, "CHOP");
     vibe_label(VB_PLAY, "PLAY"); vibe_label(VB_REC, "TOP");
+    cp_dropped();                               /* (also asks the host to let files be dropped) */
 }
 
 /* ---- the audio flow: the clock in 16-frame steps at 44.1 kHz (as on the FM-1), resampled to the host's rate */
@@ -462,13 +487,13 @@ void vibe_on_audio(const float *in, float *out_l, float *out_r, int frames)
 
 /* ---- the control flow: events */
 static void run_ask(uint32_t want) { a_run_want = want; VIBE_RELEASE(); a_run_req++; }
+static void say(const char *t) { char *q = sp(toast, t); (void)q; toast_t = vibe_frames() + 1u; }
 static void player_tap(uint32_t p)              /* (stopped: the piece starts, it plays at once) */
 {
     inc_adv_req[p]++;
     if (!a_running) run_ask(1);
 }
 static void player_hold(uint32_t p) { inc_hold[p] = (uint8_t)!inc_hold[p]; }
-static void say(const char *t) { char *q = sp(toast, t); (void)q; toast_t = vibe_frames() + 1u; }
 static int frag_empty(uint32_t id) { return id < INC_NUSER && !inc_ulen(id); }
 static uint32_t pool_step(uint32_t id, int d)   /* the next fragment in the pool, empty slots skipped, round the ends */
 {
@@ -546,10 +571,19 @@ static void menu_do(void)
 }
 
 static void toggle(int i) { pset(i, pi(i) ? 0.0f : 1.0f); apply(); }
+#include "chop_page.h"
 static void sel_set(int s) { s = (s % 16 + 16) % 16; pset(P_SELECT, (float)(s + 1)); apply(); }
 static void octave(int d) { pset(P_OCT + (int)sel, (float)(pi(P_OCT + (int)sel) + d)); apply(); }
-static void soft(int k)                         /* F1..F6: the selected player; on ARRANGE the piece */
+static void page_set_to(int p)                  /* K1..K5, the tabs, RETURN */
 {
+    if (p != PG_CHOP) hear_stop();
+    else if (page != PG_CHOP) cp_enter();
+    page = p;
+    menu = 0;
+}
+static void soft(int k)                         /* F1..F6: the selected player; on ARRANGE the piece, on CHOP the file */
+{
+    if (page == PG_CHOP) { cp_soft(k); return; }
     if (page == 3) {
         switch (k) {
         case 0: arr_out(); break;
@@ -582,6 +616,7 @@ static void knob(int enc, int d)                /* encoders 1..4 on the open pag
 {
     static const int PLAYK[4] = {P_REP_MIN, P_REP_MAX, P_SPREAD, P_TEMPO};
     static const int SETK[4] = {P_PULSE, P_AUTO, P_ENDING, P_SYNC};
+    if (page == PG_CHOP) { cp_knob(enc, d); return; }
     if (page == 3) {
         if (enc == 0) { int k = cur_piece + d; piece_load(k < 1 ? 1 : k > NPIECE ? NPIECE : k); return; }
         if (enc == 1) arr_voices(d);
@@ -604,12 +639,15 @@ static void knob(int enc, int d)                /* encoders 1..4 on the open pag
     }
     apply();
 }
-static void tabs(int x) { page = x / 117; if (page > 3) page = 3; }
+static void tabs(int x) { int p = (x - 10) / 92; page_set_to(p < 0 ? 0 : p > PG_CHOP ? PG_CHOP : p); }
 
 void vibe_on_event(const vibe_event *e)
 {
     int id, r = vf_event(e, &id), d;
     if (r != VF_NO) return;
+    /* a transport button or a pad ends the hearing of a fragment first */
+    if (cp_hear && (e->type == VIBE_EV_PAD || e->type == VIBE_EV_KEY || (e->type == VIBE_EV_BUTTON && e->down &&
+        (e->id == VB_PLAY || e->id == VB_STOP || e->id == VB_REC || e->id == VB_MENU || e->id == VB_HOME)))) hear_stop();
     switch (e->type) {
     case VIBE_EV_PAD:
     case VIBE_EV_KEY:
@@ -629,6 +667,7 @@ void vibe_on_event(const vibe_event *e)
         }
         if (page == 3 && e->id == VE_A) arr_goto((int)arr_cur + d);
         else if (page == 3 && e->id == VE_B) arr_frag(d);
+        else if (page == PG_CHOP && (e->id == VE_A || e->id == VE_B)) cp_turn(e->id, d);
         else if (e->id <= VE_4) knob(e->id, d);
         else if (e->id == VE_A) sel_set((int)sel + d);
         else if (e->id == VE_B) {
@@ -648,9 +687,10 @@ void vibe_on_event(const vibe_event *e)
             break;
         }
         if (e->id == VB_MENU) { menu_open(); break; }
+        if (page == PG_CHOP && cp_button(e->id)) break;
         if (e->id >= VB_F1 && e->id <= VB_F6) soft(e->id - VB_F1);
-        else if (e->id == VB_K1 || e->id == VB_K2 || e->id == VB_K3 || e->id == VB_K4) { page = e->id - VB_K1; menu = 0; }
-        else if (e->id == VB_RETURN) page = 0;
+        else if (e->id >= VB_K1 && e->id <= VB_K5) page_set_to(e->id - VB_K1);
+        else if (e->id == VB_RETURN) page_set_to(0);
         else if (e->id == VB_HOME) help = 1;
         else if (e->id == VB_OCT_DOWN) { if (page == 3) arr_out(); else octave(-1); }
         else if (e->id == VB_OCT_UP) { if (page == 3) arr_copy(); else octave(1); }
@@ -667,6 +707,9 @@ void vibe_on_event(const vibe_event *e)
         if (pi(P_PIECE) != cur_piece) piece_load(pi(P_PIECE));
         apply();
         break;
+    case VIBE_EV_MEDIA:
+        cp_media(e);
+        break;
     case VIBE_EV_SAVE:                          /* the host keeps the state now: what is not saved yet comes back */
         save_work();
         break;
@@ -676,6 +719,7 @@ void vibe_on_event(const vibe_event *e)
             if (menu) {
                 if (y >= 72 && y < 200) { menu_row = (y - 72) / 32 > 3 ? 3 : (y - 72) / 32; }
             } else if (y >= 40 && y < 68) tabs(x);
+            else if (page == PG_CHOP) cp_touch(x, y);
             else if (page == 3 && y >= 102 && y < 222 && x >= 10 && x < 470) {
                 int c = (int)(arr_cur / 24) * 24 + (y - 102) / 40 * 8 + (x - 10) / 57;
                 arr_goto(c);
@@ -700,7 +744,7 @@ static const char *const HELP_ROWS[] = {
     "B", "instr., fragm.",
     "DATA", "ensemble 1-8",
     "LEFT/RIGHT", "player",
-    "K1-K4", "the 4 pages",
+    "K1-K5", "pages; K5 CHOP",
     "RETURN", "PLAY page",
     "ENC PLAY", "rep, rep, spr, bpm",
     "ENC MIX", "4 levels",
@@ -744,7 +788,7 @@ static void header(void)
     vg_text("MINIMALISM", 12, 10, VG_MED, ACCENT, VG_LEFT);
     piece_text(cur_piece, nm);
     vg_text(nm, 135, 10, VG_MED, FG, VG_LEFT);
-    vg_text(INC_PRESET_NAME[pi(P_ENS) & 7], 215, 10, VG_MED, MUTED, VG_LEFT);
+    vg_text(INC_PRESET_NAME[pi(P_ENS) & 7], 135 + vg_text_width(nm, VG_MED) + 14 > 215 ? 135 + vg_text_width(nm, VG_MED) + 14 : 215, 10, VG_MED, MUTED, VG_LEFT);
     q = vg_itoa((int)(a_bpm + 0.5f), b);
     while (*q) q++;
     q[0] = ' '; q[1] = 'B'; q[2] = 'P'; q[3] = 'M'; q[4] = 0;
@@ -753,11 +797,11 @@ static void header(void)
 }
 static void tab_row(void)
 {
-    static const char *const T[4] = {"PLAY", "MIX", "SET", "ARRANGE"};
+    static const char *const T[5] = {"PLAY", "MIX", "SET", "ARRANGE", "CHOP"};
     int i;
-    for (i = 0; i < 4; i++) {
-        vg_round(10 + i * 117, 41, 112, 26, 5, page == i ? ACCENT : LINE);
-        vg_text(T[i], 10 + i * 117 + 56, 46, VG_MED, page == i ? 0x000000u : MUTED, VG_CENTER);
+    for (i = 0; i < 5; i++) {
+        vg_round(10 + i * 92, 41, 88, 26, 5, page == i ? ACCENT : LINE);
+        vg_text(T[i], 10 + i * 92 + 44, 46, VG_MED, page == i ? 0x000000u : MUTED, VG_CENTER);
     }
 }
 static void values(const char *const *lab, const char *const *val, const float *ring)
@@ -777,9 +821,11 @@ static void softkeys(void)
     static const char *const A[6] = {"OUT", "COPY", "ADD", "TOP", "SAVE", "LOAD"};
     int i;
     for (i = 0; i < 6; i++) {
-        int on = page != 3 && ((i == 1 && inc_hold[sel]) || (i == 2 && pi(P_MUTE + (int)sel)) || (i == 3 && pi(P_SOLO + (int)sel)));
+        int on = page < 3 && ((i == 1 && inc_hold[sel]) || (i == 2 && pi(P_MUTE + (int)sel)) || (i == 3 && pi(P_SOLO + (int)sel)));
+        const char *t = page == PG_CHOP ? (br_view || !mid_ok ? CP_FILE_KEYS[i] : CP_ROLL_KEYS[i]) : page == 3 ? A[i] : S[i];
+        if (page == PG_CHOP && !br_view && i == 1) on = cp_hear;
         vg_round(i * 80 + 3, 286, 74, 30, 5, on ? ACCENT : LINE);
-        vg_text(page == 3 ? A[i] : S[i], i * 80 + 40, 293, VG_BOLD, on ? 0x000000u : FG, VG_CENTER);
+        vg_text(t, i * 80 + 40, 293, VG_BOLD, on ? 0x000000u : FG, VG_CENTER);
     }
 }
 static void captions(void)                      /* the F keys' own captions follow the page */
@@ -787,10 +833,10 @@ static void captions(void)                      /* the F keys' own captions foll
     static const char *const S[6] = {"NEXT", "HOLD", "MUTE", "SOLO", "SAVE", "LOAD"};
     static const char *const A[6] = {"OUT", "COPY", "ADD", "TOP", "SAVE", "LOAD"};
     static int shown = -1;
-    int i, m = page == 3 ? 1 : 0;
+    int i, m = page == 3 ? 1 : page == PG_CHOP ? (br_view || !mid_ok ? 2 : 3) : 0;
     if (shown == m) return;
     shown = m;
-    for (i = 0; i < 6; i++) vibe_label(VB_F1 + i, m ? A[i] : S[i]);
+    for (i = 0; i < 6; i++) vibe_label(VB_F1 + i, m == 3 ? CP_ROLL_KEYS[i] : m == 2 ? CP_FILE_KEYS[i] : m ? A[i] : S[i]);
 }
 static void page_play(uint64_t now)
 {
@@ -965,6 +1011,7 @@ static void lights(uint64_t now)
     vibe_led_button(VB_K2, ACCENT, page == 1 ? 1.0f : 0.15f);
     vibe_led_button(VB_K3, ACCENT, page == 2 ? 1.0f : 0.15f);
     vibe_led_button(VB_K4, ACCENT, page == 3 ? 1.0f : 0.15f);
+    vibe_led_button(VB_K5, ACCENT, page == PG_CHOP ? 1.0f : 0.15f);
     vibe_led_button(VB_MENU, ACCENT, menu ? 1.0f : 0.15f);
 }
 
@@ -978,6 +1025,7 @@ void vibe_on_draw(uint16_t *fb)
         if (c != seen_cnt[p]) { seen_cnt[p] = c; flash_t[p] = now; }
         if (pad_t[p] && !pad_used[p] && now + 1u - pad_t[p] >= (uint64_t)(sr * 2.0f)) { pad_used[p] = 1; player_hold((uint32_t)p); }
     }
+    cp_work();
     lights(now);
     vg_clear(BG);
     if (help) { vg_controls("MINIMALISM", HELP_ROWS, sizeof HELP_ROWS / sizeof HELP_ROWS[0] / 2); return; }
@@ -993,7 +1041,7 @@ void vibe_on_draw(uint16_t *fb)
         goto done;
     }
     tab_row();
-    if (page == 0) page_play(now); else if (page == 1) page_mix(); else if (page == 2) page_set(); else page_arrange(now);
+    if (page == 0) page_play(now); else if (page == 1) page_mix(); else if (page == 2) page_set(); else if (page == 3) page_arrange(now); else page_chop();
     softkeys();
 done:
     if (toast_t && now < toast_t + (uint64_t)(sr * 1.6f)) {

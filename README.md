@@ -128,12 +128,28 @@ the 480 × 320 display. The DEMO piece plays (no score is in it); you arrange it
 | | |
 | --- | --- |
 | **Pads 1–16** (and the lowest 16 keys) | The players, lit by what each one does (waiting, playing, HOLD, muted; white on each note). Tap: next fragment (stopped: the piece starts). Hold 2 s: HOLD |
-| **A / B / DATA** | A player / its instrument / the ensemble (on ARRANGE: the place / the fragment there) |
-| **K1 K2 K3 K4** (or the tabs) | PLAY (all 16 players at once; encoders: fewest and most repeats, spread, tempo), MIX (16 levels; encoders: the selected player's four), SET (pulse, auto, ending, sync), ARRANGE (encoders: the piece 1–8, its voices, the place, the fragment there; a number in a place is the players on it) |
+| **A / B / DATA** | A player / its instrument / the ensemble (on ARRANGE: A the place, B the fragment there; on CHOP: the files or the cursor, the transpose) |
+| **K1 – K5** (or the tabs) | PLAY (all 16 players at once; encoders: fewest and most repeats, spread, tempo), MIX (16 levels; encoders: the selected player's four), SET (pulse, auto, ending, sync), ARRANGE (encoders: the piece 1–8, its voices, the place, the fragment there; a number in a place is the players on it), CHOP (below) |
 | **F1–F6** | The selected player: NEXT, HOLD, MUTE, SOLO; F5 SAVE and F6 LOAD open the menu (the OCT −/+ buttons: the octave). On ARRANGE: OUT, COPY, ADD, TOP, SAVE, LOAD |
 | **MENU** (or F5 / F6) | SAVE / LOAD an ensemble (E1–E8) or a piece (1–8): A the row, B the slot, ENTER does it, RETURN goes back. A piece saved to another slot is a copy. Kept in the DAW project, the browser or on the card (`ensembles.bin`, `pieces.bin`, `work.bin`) |
 | **PLAY · STOP · REC** | Start / stop / from the top |
 | **The DAW** | Every setting is a parameter; its transport starts and stops the piece and leads the tempo (SYNC AUTO); the players are its mixer (`mix_<n>_level`, `_mute`, `_solo`); player *n* sends MIDI on channel *n* |
+
+### CHOP: a MIDI file into a piece, on the device (K5)
+
+A `.mid` comes from the VIBE's card or a USB stick, from a folder or file given to the Playground (its **Media** button,
+or drop it onto the device; then **ADD** / choose it here), or dropped onto the plugin window. Up to 256 KB.
+
+1. **The files.** A chooses, F1 (or ENTER) opens, F2 goes up, F3 adds a folder where the host can.
+2. **The cuts.** One voice (a track's channel) on a piano roll, 4 bars at a time. Encoder 1: the voice. 2: cut every
+   1 beat … 8 bars, or at rests. 3 (or A, by 16ths): the cursor. 4: the PIECE it goes to. B transposes (OCT−/+: by
+   octaves), F3 the grid, F4 which note of a chord stays. F1 (or a second tap on the roll) sets or removes a cut at the
+   cursor, LEFT / RIGHT jump from cut to cut, F2 plays the fragment there, looped.
+3. **F5 MAKE.** The fragments go into free slots, the piece (16 voices, the file's name, at most 256 places) into the
+   chosen PIECE, replacing what was there; the tempo is the file's. Kept at once. PLAY starts it. DEMO's fragments and
+   those of other saved pieces stay.
+
+It cuts as the web app does (empty fragments left out, immediate repeats merged, identical ones share a slot).
 
 ```
 git clone https://github.com/Vibe-FM-SDK/vibe-fm-sdk ~/vibe-fm-sdk     # and Zig 0.13.0
@@ -177,6 +193,7 @@ firmware/src/inc_tables.h   the sounds, the kits, the ensembles, the DEMO (tools
 firmware/src/ml_link.h      the web app's SysEx: fragments and pieces in and out                 (no FM-1 calls)
 web/minimalism.html         the web app, and In C's score (the only copy; tools/inc_score.py reads it for the tests)
 tests/inc_engine_test.c     whole performances of In C: the spread, HOLD, taps, mute, no stuck notes
+tests/chop_test.mjs                        the Vibe's chopper against the web app's
 tests/web_test.mjs, tests/ml_link_test.c   the web app's chopping and frames, through the firmware's decoder
 firmware/src/platform.c     Dinghy's plumbing, unchanged
 framework/                  Foundation's framework (foundation-v1.0.8, MPL-2.0), as it came: the UI's pages, button LEDs,

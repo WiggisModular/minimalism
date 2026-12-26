@@ -5,6 +5,13 @@ follows below its own heading.
 
 ## Unreleased
 
+- **The Vibe chops MIDI files itself.** K5 opens CHOP: a `.mid` from a folder, the card or a USB stick (or dropped onto
+  the plugin), one voice of it on a piano roll, cut every 1 beat to 8 bars or at rests, cuts set by hand, a fragment
+  heard looped, then MAKE puts it into a PIECE. The fragments are kept (`pool.bin`). The same cutting as the web app
+  (`tests/chop_test.mjs`).
+- **Vibe: DATA stays on the ensembles.** A click on a value in the web player or the plugin switched FOCUS on, and DATA
+  then turned that value instead.
+- **Web app: MIDI files with SysEx in a track** were misread from there on (notes hours late). Fixed.
 - **The Vibe: ARRANGE and SAVE / LOAD.** K4 opens ARRANGE (the piece 1–8, its voices, the places, the fragment at a
   place; OUT, COPY, ADD, TOP). MENU opens SAVE / LOAD for the 8 ensembles and 8 pieces, kept with `vibe_store_*`; the
   piece being worked on comes back after a restart (`VIBE_EV_SAVE`). DATA loads the saved ensemble.

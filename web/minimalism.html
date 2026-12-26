@@ -195,7 +195,7 @@ footer a { color: inherit; }
     <p class="small" id="vibeDirect" style="margin:12px 0 0" hidden>The hub lists it: the Playground opens MINIMALISM directly.</p>
     <p class="small muted" style="margin:12px 0 0"><b>Pads 1–16</b> the players (tap: next fragment; held 2 s: HOLD) ·
       <b>PLAY · STOP · REC</b> start, stop, from the top · <b>A / B / DATA</b> a player, its instrument, the ensemble ·
-      <b>K1 K2 K3</b> the pages PLAY, MIX, SET · <b>F1–F6</b> NEXT HOLD MUTE SOLO OCT− OCT+ · <b>HOME</b> every control.
+      <b>K1–K5</b> the pages PLAY, MIX, SET, ARRANGE, CHOP (a MIDI file into a piece, on the device) · <b>F1–F6</b> NEXT HOLD MUTE SOLO OCT− OCT+ · <b>HOME</b> every control.
       In the plugin the DAW's transport and tempo lead, and player <i>n</i> sends MIDI on channel <i>n</i>.</p>
   </section>
 
@@ -344,7 +344,7 @@ const Core = (() => {
           if (type === 0x2f) break;
           continue;
         }
-        if (st === 0xf0 || st === 0xf7) { p += vlq(); continue; }
+        if (st === 0xf0 || st === 0xf7) { const n = vlq(); p += n; continue; }   /* (not p += vlq(): p would be read before it) */
         if (!(st & 0x80)) throw new Error("a running status with nothing to run (track " + (t + 1) + ")");
         run = st;
         const ch = st & 15, hi = st & 0xf0;
